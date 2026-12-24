@@ -7,6 +7,7 @@ import RealityKit
     private var window: NSWindow!, view: ARView!, camera = PerspectiveCamera(), root = AnchorEntity(world: .zero)
 
     func run(folder: String) async {
+        NSApp.windows.forEach { $0.orderOut(nil) }
         view = ARView(frame: NSRect(x: 0, y: 0, width: 1400, height: 1050))
         window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = view; window.orderFrontRegardless()

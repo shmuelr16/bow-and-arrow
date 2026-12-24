@@ -55,6 +55,7 @@ import Observation
     }
 
     func requestCamera() {
+        guard camera != nil else { return }     // The hand studio runs without a camera.
         AVCaptureDevice.requestAccess(for: .video) { ok in
             DispatchQueue.main.async { if ok { self.startCamera() } else { self.phase = .denied } }
         }
