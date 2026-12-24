@@ -6,9 +6,10 @@ A 3D archery game for Mac that you control with your body, through the computer'
 
 Sit at your Mac and raise both hands.
 
-- Move your left hand to aim. It can be open or closed.
-- Make a fist with your right hand to draw. The power fills by itself in a second.
-- Open your right hand to shoot.
+- Point roughly at the target with your left hand, open or closed. The ring turns green and settles on the target. **Aim help** turns this off.
+- Make a fist with your right hand to draw. The power fills by itself.
+- Open your right hand to shoot. Every shot has full power, even after a quick fist.
+- Or hold the space bar to draw and let go to shoot, while your hand aims.
 - **Swap hands** changes which hand does what. If only one hand is in view for three seconds, it does both jobs.
 - The hands don't need to stay still or stay in view. The game waits for a hand that disappears, and never shoots because of it.
 
@@ -16,7 +17,7 @@ There is nothing to calibrate and no need to hold still. Or play with the trackp
 
 ## The range
 
-A 3D range at sunset: detailed hands on a bow whose limbs bend, a string that stretches, arrows that fall with gravity and stick, and sounds made in code. Your bow hand moves the bow. Your other hand draws and releases; the game places it on the string. Weak shots drop lower.
+A 3D range at sunset: detailed hands on a bow whose limbs bend, a string that stretches, arrows that fall with gravity and stick, and sounds made in code. Your bow hand moves the bow. Your other hand draws and releases; the game places it on the string.
 
 The target, its stand and the trees are simple stand-ins for now. Picture sharpness adjusts by itself to keep the game smooth.
 

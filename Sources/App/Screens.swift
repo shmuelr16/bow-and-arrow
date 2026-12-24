@@ -135,7 +135,7 @@ struct RangeView: View {
         if model.usesPointer { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
         switch a.state {
         case .searching, .paused: return "Raise your hands"
-        case .aiming: return !a.ready ? "Open your \(pulling) hand" : a.oneHanded ? "One hand: aim, then make a fist to draw" : "Aim, then make a \(pulling) fist to draw"
+        case .aiming: return !a.ready ? "Open your \(pulling) hand" : !a.locked && model.aimHelp ? "Point roughly at the target" : a.oneHanded ? "On target. Make a fist to draw" : "On target. Make a \(pulling) fist to draw"
         case .drawing: return "Open your hand to shoot"
         case .released: return "Shot!"
         }
@@ -144,11 +144,10 @@ struct RangeView: View {
         let a = model.snapshot.archery
         if let world = model.world { WorldView(world: world).ignoresSafeArea() }
         GeometryReader { geo in
-            let aim = model.assisted(a.aim)
-            let c = Sight.screen(aim, geo.size)
+            let c = Sight.screen(a.aim, geo.size)
             ZStack {
                 Circle().trim(from: 0, to: a.draw).stroke(Color.ember, style: .init(lineWidth: 6, lineCap: .round)).rotationEffect(.degrees(-90)).frame(width: 78, height: 78)
-                Circle().stroke(.white.opacity(0.85), lineWidth: 2).frame(width: 60 - 34 * a.draw, height: 60 - 34 * a.draw)
+                Circle().stroke(a.locked ? Color.green : .white.opacity(0.85), lineWidth: a.locked ? 4 : 2).frame(width: 60 - 34 * a.draw, height: 60 - 34 * a.draw)
                 Circle().fill(a.state.color).frame(width: 7, height: 7)
             }
             .position(c).opacity(a.state == .paused || a.state == .searching ? 0.25 : 1)
@@ -169,6 +168,8 @@ struct RangeView: View {
                     Button("Recenter aim") { model.recenter() }; Button("Swap hands") { model.swapped.toggle() }; Button("Use the trackpad") { model.usePointer() }
                 }
             }.padding(.top, 6)
+            if !model.usesPointer { Button(model.aimHelp ? "Aim help: on" : "Aim help: off") { model.aimHelp.toggle() } }
+            Text("Space bar: hold to draw, let go to shoot").font(.callout).foregroundStyle(.white.opacity(0.75))
         }
         .padding(18).background(.black.opacity(0.45), in: .rect(cornerRadius: 16)).padding(28).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

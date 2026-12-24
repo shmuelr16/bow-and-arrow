@@ -36,7 +36,7 @@ final class TrackingEngine {
     private var bodyFilters: [BodyJoint: OneEuroFilter] = [:]
     private var handFilters: [Side: [HandJoint: OneEuroFilter]] = [:]
     private var frameTimes: [Double] = []
-    private var interpreter = ArcheryInterpreter(), bowSide = Side.left, palmOffset: [Side: CGPoint] = [:], handTimes: [Double] = [], bodyAskedAt = 0.0, brightness: Float = 128
+    private var interpreter = ArcheryInterpreter(), key = false, aimHelp = true, bowSide = Side.left, palmOffset: [Side: CGPoint] = [:], handTimes: [Double] = [], bodyAskedAt = 0.0, brightness: Float = 128
     #if DEBUG
     private var busy = 0.0
     #endif
@@ -55,6 +55,8 @@ final class TrackingEngine {
         }
     }
 
+    func set(key: Bool) { queue.async { self.key = key } }
+    func set(aimHelp: Bool) { queue.async { self.aimHelp = aimHelp } }
     func restart(swapped: Bool = false) { queue.async { self.bowSide = swapped ? .right : .left; self.interpreter = ArcheryInterpreter() } }
 
     /// Called on `queue` for every camera frame.
@@ -141,7 +143,7 @@ final class TrackingEngine {
         var s = TrackingSnapshot(time: time, aspect: aspect)
         s.palms = [.left: palm(.left), .right: palm(.right)].compactMapValues { $0 }
         s.archery = interpreter.update(.init(time: time, bowHand: s.palms[bowSide], stringHand: s.palms[bowSide.other], bowFingers: fingers[bowSide], stringFingers: fingers[bowSide.other],
-                                             torso: body?.point(.neck), playerVisible: body != nil, aspect: aspect))
+                                             torso: body?.point(.neck), playerVisible: body != nil, aspect: aspect, target: aimHelp ? .zero : nil, key: key))
         s.bowSide = bowSide
         s.handConfidence = hands.values.map(\.confidence).max()
         s.tooDark = brightness < 45

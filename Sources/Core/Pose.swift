@@ -73,20 +73,22 @@ extension CGPoint {
 struct FingerReading: Equatable { var openness: Double; var confidence: Double }
 
 extension Pose where Joint == HandJoint {
+    /// Compares how far each fingertip and that finger's middle joint are from the wrist. A folded finger brings the
+    /// tip back. On photos, clear fists gave 0.9 or less and clear open hands 1.07 or more, even with unsure joints.
     func fingerReading(aspect: CGFloat) -> FingerReading? {
-        guard let wrist = point(.wrist) else { return nil }
-        var scores: [Double] = [], conf: [Double] = []
+        func joint(_ j: HandJoint) -> TrackedPoint? { joints[j].flatMap { $0.confidence >= 0.1 ? $0 : nil } }
+        guard let wrist = joint(.wrist) else { return nil }
+        var ratios: [Double] = [], conf: [Double] = []
         for base in [HandJoint.indexMCP, .middleMCP, .ringMCP, .littleMCP] {
-            let tipID = HandJoint(rawValue: base.rawValue + 3)!
-            guard let knuckle = point(base), let tip = point(tipID) else { continue }
-            let palm = wrist.distance(to: knuckle, aspect: aspect)
-            guard palm > 0.01 else { continue }
-            let ratio = Double(wrist.distance(to: tip, aspect: aspect) / palm)
-            scores.append(min(max((ratio - 1.15) / 0.65, 0), 1))
-            conf.append(Double(min(joints[base]!.confidence, joints[tipID]!.confidence)))
+            guard let middle = joint(HandJoint(rawValue: base.rawValue + 1)!), let tip = joint(HandJoint(rawValue: base.rawValue + 3)!) else { continue }
+            let reach = wrist.position.distance(to: middle.position, aspect: aspect)
+            guard reach > 0.01 else { continue }
+            ratios.append(Double(wrist.position.distance(to: tip.position, aspect: aspect) / reach))
+            conf.append(Double(min(middle.confidence, tip.confidence)))
         }
-        guard scores.count >= 2 else { return nil }
-        return FingerReading(openness: scores.reduce(0, +) / Double(scores.count), confidence: conf.reduce(0, +) / Double(conf.count))
+        guard ratios.count >= 2 else { return nil }
+        let ratio = ratios.reduce(0, +) / Double(ratios.count)
+        return FingerReading(openness: min(max((ratio - 0.82) / 0.4, 0), 1), confidence: conf.reduce(0, +) / Double(conf.count))
     }
 }
 

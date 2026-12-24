@@ -40,6 +40,7 @@ import Observation
         #endif
         camera = CameraSource(queue: engine.queue) { [engine] in engine.process($0, time: $1) }
         engine.warmUp()
+        watchSpaceBar()
         // Without this, macOS slows the game to one frame a second when its window is covered.
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Following the player")
         engine.onSnapshot = { [weak self] in self?.receive($0) }
@@ -73,6 +74,18 @@ import Observation
     func openCameraSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
     }
+    var aimHelp = true { didSet { engine.set(aimHelp: aimHelp) } }
+
+    /// The space bar draws while held and shoots when let go, next to the hands or the trackpad.
+    private func watchSpaceBar() {
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] e in
+            guard let self, e.keyCode == 49, phase == .range else { return e }
+            if !e.isARepeat { if usesPointer { pointerPressed = e.type == .keyDown } else { engine.set(key: e.type == .keyDown) } }
+            return nil
+        }
+        // The key can't be seen while another app is in front. Start over instead of shooting.
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.recenter(); self?.engine.set(key: false) }
+    }
     func usePointer() {
         setExpanded(false); usesPointer = true; phase = .range
         pointerTimer?.invalidate()
@@ -87,13 +100,11 @@ import Observation
     /// For left-handed players: the right hand holds the bow.
     var swapped = false { didSet { recenter() } }
 
-    /// The target is straight ahead, so that is where the aim is helped to.
-    func assisted(_ aim: CGPoint) -> CGPoint { usesPointer ? aim : AimAssist.apply(aim, target: .zero, radius: 0.6) }
 
     @ObservationIgnored @MainActor private(set) lazy var world: World? = {
         guard let w = try? World() else { return nil }
         w.view.fullSpeed = usesPointer
-        w.input = { [weak self] in guard let self else { return (ArcheryOutput(state: .paused), .zero) }; return (snapshot.archery, assisted(snapshot.archery.aim)) }
+        w.input = { [weak self] in guard let self else { return (ArcheryOutput(state: .paused), .zero) }; return (snapshot.archery, snapshot.archery.aim) }
         w.onLand = { [weak self] in self?.lastScore = $0; self?.landedAt = CACurrentMediaTime(); self?.total += $0; self?.landed += 1 }
         return w
     }()
@@ -107,7 +118,7 @@ import Observation
     private func count(_ a: ArcheryOutput) {
         guard phase == .range, let p = a.shotPower else { return }
         shots += 1; lastPower = p
-        MainActor.assumeIsolated { world?.shoot(power: p, aim: assisted(a.aim)) }
+        MainActor.assumeIsolated { world?.shoot(power: p, aim: a.aim) }
     }
 
     /// Expanding fills the whole screen; shrinking puts the window back as it was.
