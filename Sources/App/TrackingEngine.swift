@@ -9,6 +9,8 @@ struct TrackingSnapshot {
     /// Where each hand is, even when only the body model can tell.
     var palms: [Side: CGPoint] = [:]
     var bowSide = Side.left
+    /// What the hands in the game copy.
+    var bowMotion: HandMotion?, stringMotion: HandMotion?
     var archery = ArcheryOutput(state: .searching)
     var cameraFPS = 0.0
     var visionFPS = 0.0
@@ -35,7 +37,7 @@ final class TrackingEngine {
     private var fingers: [Side: FingerReading] = [:]
     private var bodyFilters: [BodyJoint: OneEuroFilter] = [:]
     private var handFilters: [Side: [HandJoint: OneEuroFilter]] = [:]
-    private var frameTimes: [Double] = []
+    private var frameTimes: [Double] = [], mimics: [Side: HandMimic] = [:]
     private var interpreter = ArcheryInterpreter(), key = false, aimHelp = true, targets: [AimTarget] = [], bowSide = Side.left, palmOffset: [Side: CGPoint] = [:], handTimes: [Double] = [], bodyAskedAt = 0.0, brightness: Float = 128
     #if DEBUG
     private var busy = 0.0
@@ -59,7 +61,7 @@ final class TrackingEngine {
     func set(aimHelp: Bool) { queue.async { self.aimHelp = aimHelp } }
     /// Where the targets are now, as aims.
     func set(targets: [AimTarget]) { queue.async { self.targets = targets } }
-    func restart(swapped: Bool = false) { queue.async { self.bowSide = swapped ? .right : .left; self.interpreter = ArcheryInterpreter() } }
+    func restart(swapped: Bool = false) { queue.async { self.bowSide = swapped ? .right : .left; self.interpreter = ArcheryInterpreter(); self.mimics = [:] } }
 
     /// Called on `queue` for every camera frame.
     func process(_ pixels: CVPixelBuffer, time: Double) {
@@ -147,6 +149,8 @@ final class TrackingEngine {
         s.archery = interpreter.update(.init(time: time, bowHand: s.palms[bowSide], stringHand: s.palms[bowSide.other], bowFingers: fingers[bowSide], stringFingers: fingers[bowSide.other],
                                              torso: body?.point(.neck), playerVisible: body != nil, aspect: aspect, targets: aimHelp ? targets : [], key: key))
         s.bowSide = bowSide
+        func motion(_ side: Side) -> HandMotion? { mimics[side, default: HandMimic()].update(pose: hands[side], palm: s.palms[side], side: side, aspect: aspect, time: time) }
+        s.bowMotion = motion(bowSide); s.stringMotion = motion(bowSide.other)
         s.handConfidence = hands.values.map(\.confidence).max()
         s.tooDark = brightness < 45
         fingers = [:]

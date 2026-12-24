@@ -80,6 +80,7 @@ struct ArcheryInterpreter {
     private var torso: CGPoint?, torsoAtCenter: CGPoint?
     private var aimsWithString = false, shift = CGPoint.zero
     private var held: CGPoint?, raw = CGPoint.zero, raws: [(time: Double, aim: CGPoint)] = []
+    private var carried = CGPoint.zero, keptAim: CGPoint?
     private var pull = 0.0, settled = CGPoint.zero, lastTime = 0.0
 
     mutating func update(_ input: ArcheryInput) -> ArcheryOutput {
@@ -91,7 +92,7 @@ struct ArcheryInterpreter {
         guard anyHand || (lastPlayer.map { time - $0 < Self.gracePeriod } ?? false) else {
             output.state = lastPlayer == nil ? .searching : .paused
             output.draw = 0; output.ready = false; output.target = nil; endDraw()
-            center = nil; centerStart = nil; centerSamples = []; held = nil; raws = []; raw = .zero; shift = .zero; pull = 0
+            center = nil; centerStart = nil; centerSamples = []; held = nil; raws = []; raw = .zero; shift = .zero; pull = 0; carried = .zero; keptAim = nil
             return output
         }
         if input.bowHand != nil { bowSeen = time }
@@ -139,18 +140,25 @@ struct ArcheryInterpreter {
     }
 
     /// Camera tracking wanders by most of a target's width even when the hand is still, so nobody can aim finely
-    /// with it. Pointing roughly at a target is enough: the aim settles on it, and stays until clearly moved away.
+    /// with it. The hand only says which target is meant: the aim is always on the nearest one.
     private mutating func settle(_ input: ArcheryInput, _ dt: Double) {
-        func far(_ t: AimTarget) -> Double { hypot(raw.x - t.aim.x, raw.y - t.aim.y) }
-        let nearest = input.targets.min { far($0) < far($1) }, kept = input.targets.first { $0.id == output.target && far($0) < 0.95 }
-        var chosen = nearest.flatMap { far($0) < 0.65 ? $0 : nil }
+        guard center != nil, !input.targets.isEmpty else {
+            output.target = nil; carried = .zero; keptAim = nil; pull += (0 - pull) * (1 - exp(-dt / 0.25))
+            output.aim = CGPoint(x: raw.x + (settled.x - raw.x) * pull, y: raw.y + (settled.y - raw.y) * pull); return
+        }
+        let old = input.targets.first { $0.id == output.target }
+        if let o = old, let before = keptAim {
+            // When a target moves, the place that means it moves too. And wherever the hand is comfortable
+            // slowly becomes that place, so it never has to stay in one spot.
+            carried.x += o.aim.x - before.x; carried.y += o.aim.y - before.y
+            if output.state != .drawing { carried.x += (o.aim.x - raw.x - carried.x) * dt / 5; carried.y += (o.aim.y - raw.y - carried.y) * dt / 5 }
+        }
+        func far(_ t: AimTarget) -> Double { hypot(raw.x + carried.x - t.aim.x, raw.y + carried.y - t.aim.y) }
+        let nearest = input.targets.min { far($0) < far($1) }!
         // Stay with a target until another is clearly the one meant. Never change it with the bow drawn.
-        if let k = kept, let n = nearest, output.state == .drawing || far(n) > 0.6 * far(k) - 0.02 { chosen = k }
-        if center == nil { chosen = nil }
-        output.target = chosen?.id
-        if let c = chosen { settled = c.aim }
-        let goal = chosen == nil ? 0 : output.state == .drawing ? 1 : 0.85
-        pull += (goal - pull) * (1 - exp(-dt / 0.25))
+        let chosen = old.flatMap { output.state == .drawing || far(nearest) > 0.65 * far($0) - 0.02 ? $0 : nil } ?? nearest
+        output.target = chosen.id; keptAim = chosen.aim; settled = chosen.aim
+        pull += (1 - pull) * (1 - exp(-dt / 0.15))
         output.aim = CGPoint(x: raw.x + (settled.x - raw.x) * pull, y: raw.y + (settled.y - raw.y) * pull)
     }
 
@@ -184,13 +192,6 @@ struct ArcheryInterpreter {
             if d > leash { let k = (d - leash) / d; held = CGPoint(x: h.x + (p.x - h.x) * k, y: h.y + (p.y - h.y) * k) }
         } else { held = p }
         let h = held!
-        // Only with a single target: among several, the hand's place says which one is meant.
-        if input.targets.count == 1, output.target == input.targets[0].id, output.state == .aiming {
-            let t = input.targets[0].aim
-            // While locked, the place where the hand is comfortable slowly becomes the place that means "this target".
-            let k = dt / 5, wide = Self.offset(for: t.x) / input.aspect, high = Self.offset(for: t.y)
-            middle.x += (h.x - wide - middle.x) * k; middle.y += (h.y - high - middle.y) * k
-        }
         // Past the edge the middle comes along, so moving back works at once.
         let wide = Self.fullReach / input.aspect
         middle.x = min(max(middle.x, h.x - wide), h.x + wide); middle.y = min(max(middle.y, h.y - Self.fullReach), h.y + Self.fullReach)
@@ -200,9 +201,8 @@ struct ArcheryInterpreter {
     }
 
     /// This much of the picture's height moves the aim all the way. Near the middle it moves gently.
-    private static let fullReach = 0.34
+    private static let fullReach = 0.28
     private static func reach(_ v: Double) -> Double { (v < 0 ? -1 : 1) * pow(min(abs(v) / fullReach, 1), 1.5) }
-    private static func offset(for aim: Double) -> Double { (aim < 0 ? -1 : 1) * pow(min(abs(aim), 1), 1 / 1.5) * fullReach }
 }
 
 /// Trackpad or mouse: point to aim, hold to draw, let go to shoot. Needs no camera.

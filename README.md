@@ -6,7 +6,7 @@ A 3D archery game for Mac that you control with your body, through the computer'
 
 Sit at your Mac and raise both hands.
 
-- Point roughly at the target with your left hand, open or closed. The ring turns green and settles on the target. **Aim help** turns this off.
+- Your left hand aims, open or closed. The ring is always on a target. With several targets, move your hand toward the one you want. **Aim help** turns this off, for a real challenge.
 - Make a fist with your right hand to draw. The power fills by itself.
 - Open your right hand to shoot. Every shot has full power, even after a quick fist.
 - Or hold the space bar to draw and let go to shoot, while your hand aims.
@@ -27,7 +27,7 @@ There is nothing to calibrate and no need to hold still. Or play with the trackp
 
 ## The range
 
-A 3D range at sunset: detailed hands on a bow whose limbs bend, a string that stretches, arrows that fall with gravity and stick, and sounds made in code. Your bow hand moves the bow. Your other hand draws and releases; the game places it on the string.
+A 3D range at sunset: detailed hands on a bow whose limbs bend, a string that stretches, arrows that fall with gravity and stick, and sounds made in code. The hands in the game copy yours: where they are, how they turn, and the bend of every finger. The left one holds the bow, which moves and leans with your hand. The right one is free until you make a fist; then it takes the string. A still hand stays still in the game. Moving toward or away from the camera is not copied.
 
 The target, its stand, the fences, the signpost and the lanterns were designed in Claude's 3D Builds and converted to USDZ (`Resources/Props`). Their wood grain and rope are painted in code. The forest around them is grown in code: pines and autumn trees, ferns, rocks, hills, a worn path, fireflies, falling leaves and birds, with wind and crickets in the background. **Sound** turns all sound off. Picture sharpness adjusts by itself to keep the game smooth.
 
@@ -61,4 +61,4 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and Reality
 
 - [x] Stage 1: camera, detection view, and aim, draw and release detection
 - [x] Stage 2: detailed hands, the bow, and shooting at one target
-- [ ] Stage 3: game modes, moving targets, wind, the follow camera and the crafted props and the forest are done; 3D fingers that follow the player's own fingers are next
+- [ ] Stage 3: game modes, moving targets, wind, the follow camera and the crafted props and the forest are done, and the hands copy the player's own; polish is next

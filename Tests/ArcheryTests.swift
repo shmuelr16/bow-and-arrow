@@ -51,10 +51,14 @@ final class ArcheryTests: XCTestCase {
         var r = Rig(); r.show(open, 1); r.at.x = 0.62; r.show(open, 1); let a = r.last.aim.x
         r.show(open, 8); XCTAssertEqual(r.last.aim.x, a, accuracy: 0.005)
     }
-    func testAimLetsGoOfTheTargetWhenClearlyMovedAway() {
+    func testWithHelpTheAimIsAlwaysOnATarget() {
         var r = Rig(); r.help = true; r.show(open, 2); XCTAssertTrue(r.last.locked)
-        r.at.x = 0.9; r.show(open, 1.5); XCTAssertFalse(r.last.locked); XCTAssertGreaterThan(r.last.aim.x, 0.9)
-        r.at.x = 0.6; r.show(open, 1.5); XCTAssertTrue(r.last.locked, "coming back locks again")
+        for x in [0.9, 0.1, 0.6] { r.at.x = x; r.show(open, 1.5); XCTAssertEqual(r.last.target, 0); XCTAssertEqual(r.last.aim.x, 0, accuracy: 0.01) }
+    }
+    func testAMovingTargetIsKeptNextToOthers() {
+        var r = Rig(); r.help = true; r.noise = 0.004; r.targets = [AimTarget(id: 1, aim: .zero), AimTarget(id: 2, aim: CGPoint(x: -0.6, y: -0.2)), AimTarget(id: 3, aim: CGPoint(x: 0.6, y: -0.2))]
+        r.show(open, 2)
+        for i in 0..<600 { r.targets[0].aim.x = 0.4 * sin(Double(i) * 0.03); r.step(open); XCTAssertEqual(r.last.target, 1) }
     }
     /// The complaint this design answers: a moving player must not make the state jump.
     func testRestlessPlayerKeepsOneCalmState() {

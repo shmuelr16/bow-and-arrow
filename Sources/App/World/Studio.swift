@@ -66,6 +66,26 @@ import RealityKit
             world.testRig.isEnabled = false; await measure("and no hands or bow")
             NSApp.terminate(nil); return
         }
+        if ProcessInfo.processInfo.environment["BOW_HANDS"] != nil {
+            aim = .zero; var bow = HandMotion(curl: Array(repeating: 1, count: 5)), string = HandMotion(); world.hands = { (bow, string) }
+            let up = V3(0, 0.95, -0.3), toMe = V3(0, 0.3, 0.95)
+            let looks: [(String, HandMotion)] = [("open", HandMotion(forward: up, back: toMe, curl: [0, 0, 0, 0, 0])), ("fist", HandMotion(forward: up, back: toMe, curl: [1, 1, 1, 1, 1])),
+                ("point", HandMotion(forward: up, back: toMe, curl: [1, 0, 1, 1, 1])), ("peace", HandMotion(forward: up, back: toMe, curl: [1, 0, 0, 1, 1])), ("tilted", HandMotion(forward: V3(-0.6, 0.75, -0.25), back: V3(0, 0.3, 0.95), curl: [0.2, 0.2, 0.2, 0.2, 0.2])),
+                ("ahead", HandMotion(forward: V3(0, 0.15, -0.98), back: V3(0, 1, 0.1), curl: [0.2, 0.3, 0.3, 0.3, 0.3])), ("palm", HandMotion(forward: V3(0, 0.95, -0.2), back: V3(0, -0.2, -0.97), curl: [0, 0, 0, 0, 0])),
+                ("high", HandMotion(place: V3(0.12, 0.15, 0), forward: up, back: toMe, curl: [0, 0, 0, 0, 0])), ("low", HandMotion(place: V3(-0.12, -0.08, 0), forward: up, back: toMe, curl: [0, 0, 0, 0, 0]))]
+            if let file = ProcessInfo.processInfo.environment["BOW_MOTIONS"], let text = try? String(contentsOfFile: file, encoding: .utf8) {
+                for line in text.split(separator: "\n") {
+                    let p = line.split(separator: "|"); func motion(_ s: Substring) -> HandMotion? { let v = s.split(separator: " ").compactMap { Float($0) }; return v.count == 14 ? HandMotion(place: V3(v[0], v[1], 0), forward: V3(v[2], v[3], v[4]), back: V3(v[5], v[6], v[7]), lean: v[8], curl: Array(v[9...])) : nil }
+                    let b = motion(p[1]), s = motion(p[2]); world.hands = { (b, s) }; await wait(1); await shot("\(folder)/m\(p[0]).png")
+                }
+                NSApp.terminate(nil); return
+            }
+            for (n, m) in looks { string = m; await wait(0.7); await shot("\(folder)/h_\(n).png") }
+            string = looks[0].1; bow = HandMotion(place: V3(0.12, 0.1, 0), lean: -0.35, curl: Array(repeating: 1, count: 5)); await wait(0.7); await shot("\(folder)/h_bowright.png")
+            bow = HandMotion(place: V3(-0.15, -0.05, 0), lean: 0.3, curl: Array(repeating: 0, count: 5)); await wait(0.7); await shot("\(folder)/h_bowleft.png")
+            string.curl = Array(repeating: 1, count: 5); state.state = .drawing; state.draw = 1; await wait(0.8); await shot("\(folder)/h_drawn.png")
+            NSApp.terminate(nil); return
+        }
         if ProcessInfo.processInfo.environment["BOW_GAMES"] != nil {
             world.onPop = { NSLog("STUDIO popped") }; aim = .zero
             for (n, g) in [("practice", Game(.practice)), ("sixty", Game(.sixty))] + Level.all.indices.map({ ("level\($0 + 1)", Game(.levels, level: $0)) }) {

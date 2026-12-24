@@ -135,7 +135,7 @@ struct RangeView: View {
         if model.usesPointer { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
         switch a.state {
         case .searching, .paused: return "Raise your hands"
-        case .aiming: return !a.ready ? "Open your \(pulling) hand" : !a.locked && model.aimHelp ? "Point roughly at the target" : a.oneHanded ? "On target. Make a fist to draw" : "On target. Make a \(pulling) fist to draw"
+        case .aiming: return !a.ready ? "Open your \(pulling) hand" : !a.locked && model.aimHelp ? "Hold up your hand to aim" : a.oneHanded ? "On target. Make a fist to draw" : "On target. Make a \(pulling) fist to draw"
         case .drawing: return "Open your hand to shoot"
         case .released: return "Shot!"
         }

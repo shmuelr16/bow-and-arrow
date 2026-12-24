@@ -110,6 +110,7 @@ import Observation
         guard let w = try? World() else { return nil }
         w.view.fullSpeed = usesPointer
         w.input = { [weak self] in guard let self else { return (ArcheryOutput(state: .paused), .zero) }; return (snapshot.archery, snapshot.archery.aim) }
+        w.hands = { [weak self] in guard let self, !usesPointer else { return (nil, nil) }; return (snapshot.bowMotion, snapshot.stringMotion) }
         w.onLand = { [weak self] in self?.lastScore = $0; self?.popped = false; self?.landedAt = CACurrentMediaTime() }
         w.onPop = { [weak self] in self?.popped = true; self?.landedAt = CACurrentMediaTime() }
         w.onTargets = { [engine] in engine.set(targets: $0) }

@@ -9,6 +9,8 @@ import simd
     init() throws { view = try StageView(size: NSSize(width: 1200, height: 750)) }
     /// What the controls say now, with the aim already helped toward the target.
     var input: () -> (state: ArcheryOutput, aim: CGPoint) = { (ArcheryOutput(state: .aiming), .zero) }
+    /// What the player's own hands are doing. Nil while unseen, or with the trackpad.
+    var hands: () -> (bow: HandMotion?, string: HandMotion?) = { (nil, nil) }
     var onLand: (Int) -> Void = { _ in }, onPop: () -> Void = {}
     var soundOn = true { didSet { sounds?.on = soundOn } }
     /// Where the targets are now, for the aim to settle on.
@@ -23,7 +25,7 @@ import simd
     static let eye = V3(0, 1.55, 0), target = eye + V3(0, 0, -Flight.targetDistance)
     /// The bow's grip, seen from the eye with the aim straight ahead.
     private static let bowPlace = V3(0.088, -0.165, -0.70), arrowX: Float = -0.0185
-    private let root = Entity(), head = Entity(), camera = PerspectiveCamera(), rig = Entity()
+    private let root = Entity(), head = Entity(), camera = PerspectiveCamera(), rig = Entity(), holder = Entity()
     private var bow: BowEntity!, nocked: Entity!, bowHand: HandEntity!, stringHand: HandEntity!, sounds: Sounds?
     private var handleGrip: Grip!, stringGrip: Grip!
     private var flying: [(entity: Entity, flight: Flight)] = [], stuck: [Entity] = []
@@ -38,18 +40,18 @@ import simd
             let (hands, handle, string, sky, glow) = await prepared.value
             view.renderer.lighting.resource = try await EnvironmentResource(equirectangular: glow); view.renderer.lighting.intensityExponent = 0.9
             handleGrip = handle; stringGrip = string
-            view.renderer.entities.append(root); view.renderer.activeCamera = camera; root.addChild(head); head.position = Self.eye; head.addChild(camera); root.addChild(rig); rig.position = Self.eye
+            view.renderer.entities.append(root); view.renderer.activeCamera = camera; root.addChild(head); head.position = Self.eye; head.addChild(camera); root.addChild(rig); rig.position = Self.eye; rig.addChild(holder)
             camera.camera.fieldOfViewInDegrees = Sight.fov * 180 / .pi; camera.camera.near = 0.02; camera.camera.far = 300
             func light(_ c: NSColor, _ i: Float, _ from: V3) -> DirectionalLight { let l = DirectionalLight(); l.light.color = c; l.light.intensity = i; l.look(at: .zero, from: from, relativeTo: nil); root.addChild(l); return l }
             let sun = light(NSColor(red: 1, green: 0.76, blue: 0.52, alpha: 1), 3800, V3(-0.75, 0.75, -0.35)); sun.shadow = .init(maximumDistance: 5, depthBias: 1.5)
             _ = light(NSColor(red: 1, green: 0.84, blue: 0.70, alpha: 1), 900, V3(-0.25, 0.7, 1))
             try await Props.load(); try Scenery.build(into: root); try forest.plant(into: root); Props.surroundings(into: root); try Scenery.sky(sky, around: head)
-            bow = try BowEntity(); bow.entity.position = Self.bowPlace; rig.addChild(bow.entity)
-            nocked = try ArrowModel.make(); rig.addChild(nocked)
+            bow = try BowEntity(); bow.entity.position = Self.bowPlace; holder.addChild(bow.entity)
+            nocked = try ArrowModel.make(); holder.addChild(nocked)
             let skin = try HandEntity.material(hands.textures)
             bowHand = try HandEntity(mesh: hands.mesh, material: skin, mirrored: true); stringHand = try HandEntity(mesh: hands.mesh, material: skin, mirrored: false)
-            rig.addChild(bowHand.entity); rig.addChild(stringHand.entity)
-            placeBowHand(); sounds = Sounds(); sounds?.on = soundOn; ready = true; play(game)
+            holder.addChild(bowHand.entity); rig.addChild(stringHand.entity)
+            placeBowHand(0); sounds = Sounds(); sounds?.on = soundOn; ready = true; play(game)
             view.onFrame = { [weak self] in self?.tick($0) }
         } catch { NSLog("The 3D range could not be built: %@", "\(error)") }
     }
@@ -128,7 +130,7 @@ import simd
         #endif
         if real > 0 { framesPerSecond += 0.05 * (1 / Double(real) - framesPerSecond) }
         let (state, goal) = input()
-        let k = CGFloat(1 - exp(-dt * 14)); aim.x += (goal.x - aim.x) * k; aim.y += (goal.y - aim.y) * k; turn()
+        let k = CGFloat(1 - exp(-dt * 9)); aim.x += (goal.x - aim.x) * k; aim.y += (goal.y - aim.y) * k; turn()
         let drawing = state.state == .drawing, clock = game.time
         if drawing { game.begin() }
         forest.update(dt)
@@ -139,11 +141,12 @@ import simd
         let loaded = sinceShot > 0.75
         let eased = Float(state.draw) * (2 - Float(state.draw))      // quick at first, slower as it gets heavy
         draw += ((drawing ? eased : 0) - draw) * (1 - exp(-dt * 16))
-        let swing = loaded ? draw + (drawing ? 0.004 * sin(time * 21) * draw : 0) : 0.10 * shotDraw * exp(-sinceShot * 9) * cos(sinceShot * 95)
+        attach(drawing, dt)
+        let swing = loaded ? draw * onString : 0.10 * shotDraw * exp(-sinceShot * 9) * cos(sinceShot * 95)
         bow.set(draw: swing, held: loaded)
         // A small kick of the bow after the shot.
         let kick = shotDraw * exp(-sinceShot * 7) * sin(min(sinceShot * 16, .pi))
-        rig.position = Self.eye + rig.orientation.act(V3(0, sin(time * 1.1) * 0.0012, -0.018 * kick))
+        rig.position = Self.eye + rig.orientation.act(V3(0, 0, -0.012 * kick))
         placeStringHand(loaded: loaded, swing: swing)
 
         for i in flying.indices {
@@ -183,29 +186,56 @@ import simd
     /// A hand standing on its side, thumb up. Works in right-hand space; the left hand is mirrored afterwards.
     private static let upright = simd_quatf(angle: -.pi / 2, axis: V3(0, 0, 1))
 
-    private func placeBowHand() {
-        var s = handleGrip.shape; s.wrist = SIMD2(-0.80, 0.34); bowHand.apply(s, forearm: 2.6)
+    /// 1 when the string hand holds the string, 0 when it moves freely with the player's hand.
+    private var onString: Float = 1, bowMotion = HandMotion(curl: Array(repeating: 1, count: 5)), stringMotion: HandMotion?, grip: Float = 0
+
+    /// Follows the player's hands. All the movement comes from them; nothing here moves by itself.
+    private func attach(_ drawing: Bool, _ dt: Float) {
+        let (b, s) = hands(), k = 1 - exp(-dt * 22)
+        func ease(_ a: HandMotion, _ b: HandMotion) -> HandMotion {
+            var m = a; let t = V3(repeating: k); m.place = simd_mix(a.place, b.place, t); m.lean += (b.lean - a.lean) * k
+            let f = simd_mix(a.forward, b.forward, t), n = simd_mix(a.back, b.back, t); if length(f) > 0.1 { m.forward = normalize(f) }; if length(cross(n, m.forward)) > 0.1 { m.back = normalize(n) }
+            m.curl = zip(a.curl, b.curl).map { $0 + ($1 - $0) * k }; return m
+        }
+        let bowGoal = b ?? HandMotion(place: bowMotion.place * exp(-dt), lean: bowMotion.lean * exp(-dt), curl: Array(repeating: 1, count: 5))
+        bowMotion = ease(bowMotion, bowGoal)
+        stringMotion = s.map { n in stringMotion.map { ease($0, n) } ?? n } ?? (onString > 0.98 ? nil : stringMotion)
+        onString += ((drawing || s == nil ? 1 : 0) - onString) * (1 - exp(-dt * (drawing ? 20 : s == nil ? 4 : 12)))
+        // The bow goes where the hand goes and leans with it. It stays clear of the middle, where the target is.
+        var p = bowMotion.place * V3(0.9, 0.7, 0); p.x = Self.soft(p.x, -0.06, 0.15); p.y = Self.soft(p.y, -0.035, 0.10)
+        let lean = simd_quatf(angle: Self.soft(bowMotion.lean * 0.6, -0.17, 0.17), axis: V3(0, 0, 1))
+        holder.orientation = lean; holder.position = p + Self.bowPlace - lean.act(Self.bowPlace)
+        // An open hand holds the bow with loose fingers.
+        let loose = 1 - bowMotion.curl.dropFirst().reduce(0, +) / 4
+        if abs(loose - grip) > 0.01 { grip = loose; placeBowHand(loose) }
+    }
+
+    /// Follows closely near zero and ever less toward the limits, so nothing leaves the view or stops with a jolt.
+    private static func soft(_ v: Float, _ low: Float, _ high: Float) -> Float { v < 0 ? low * tanh(v / low) : high * tanh(v / high) }
+
+    private func placeBowHand(_ loose: Float) {
+        var open = HandMimic.shape(Array(repeating: 0.25, count: 5)); open.flex[0] = handleGrip.shape.flex[0]; open.spread[0] = handleGrip.shape.spread[0]; open.thumbRoll = handleGrip.shape.thumbRoll
+        var s = HandShape.mix(handleGrip.shape, open, fingers: [0, 0.35, 0.45, 0.55, 0.65].map { $0 * loose }, wrist: 0); s.wrist = SIMD2(-0.80, 0.34); bowHand.apply(s, forearm: 2.6)
         let r = simd_quatf(angle: -0.42, axis: V3(0, 1, 0)) * Self.upright, at = Self.bowPlace * V3(-1, 1, 1) - r.act(handleGrip.center), q = r.vector
         bowHand.entity.position = at * V3(-1, 1, 1); bowHand.entity.orientation = simd_quatf(ix: q.x, iy: -q.y, iz: -q.z, r: q.w)
     }
 
+    private static let elbow = V3(0.34, -0.52, 0.02), restPlace = V3(0.235, -0.155, -0.52)
+
     private func placeStringHand(loaded: Bool, swing: Float) {
         let nockZ = BowShape.braceZ + swing * BowShape.travel, nock = Self.bowPlace + V3(0, BowShape.nockY, nockZ)
-        var hold = stringGrip.shape; hold.wrist = SIMD2(-0.24, 0.30)
-        var open = HandShape(); open.flex = [V3(0.15, 0.2, 0.1), V3(0.22, 0.42, 0.22), V3(0.26, 0.46, 0.24), V3(0.32, 0.50, 0.26), V3(0.42, 0.55, 0.28)]; open.wrist = SIMD2(-0.1, 0.30)
-        let onString = nock - Self.upright.act(stringGrip.center)
         nocked.isEnabled = loaded; nocked.position = nock
         // The arrow lies against the side of the bow, resting just above the hand.
         nocked.orientation = simd_quatf(from: V3(0, 0, -1), to: normalize(V3(Self.arrowX, 0, -nockZ)))
-        guard !loaded else { stringHand.apply(hold); stringHand.entity.position = onString; stringHand.entity.orientation = Self.upright; return }
-        // After the shot the fingers spring open, the hand goes back for an arrow and returns with it.
-        let release = HandSurface.ramp(0, 0.07, sinceShot), close = HandSurface.ramp(0.52, 0.74, sinceShot)
-        stringHand.apply(HandShape.mix(hold, open, release * (1 - close)))
-        let left = Self.bowPlace + V3(0, BowShape.nockY, BowShape.braceZ + shotDraw * BowShape.travel) - Self.upright.act(stringGrip.center)
-        let away = V3(0.24, -0.30, 0.10), back = left + V3(0.012, -0.004, 0.045) * HandSurface.ramp(0, 0.16, sinceShot)
-        let p = simd_mix(back, away, V3(repeating: HandSurface.ramp(0.16, 0.42, sinceShot)))
-        let restDraw = Self.bowPlace + V3(0, BowShape.nockY, BowShape.braceZ) - Self.upright.act(stringGrip.center)
-        stringHand.entity.position = simd_mix(p, restDraw, V3(repeating: HandSurface.ramp(0.44, 0.74, sinceShot))); stringHand.entity.orientation = Self.upright
+        var hold = stringGrip.shape; hold.wrist = SIMD2(-0.24, 0.30)
+        let turn = holder.orientation * Self.upright, at = holder.position + holder.orientation.act(nock) - turn.act(stringGrip.center)
+        let w = HandSurface.ramp(0, 1, onString)
+        guard let m = stringMotion, w < 0.999 else { stringHand.apply(hold, forearm: 1.6); stringHand.entity.position = at; stringHand.entity.orientation = turn; return }
+        // The palm is what was followed, so the palm is what is put in place.
+        let free = HandMimic.rotation(forward: m.forward, back: m.back), palm = Self.restPlace + V3(Self.soft(m.place.x * 1.1, -0.24, 0.085), Self.soft(m.place.y, -0.07, 0.17), 0), wrist = palm - free.act(V3(0.004, 0, -0.066))
+        var shape = HandMimic.shape(m.curl); shape.wrist = HandMimic.wrist(free, toElbow: Self.elbow - wrist)
+        stringHand.apply(HandShape.mix(shape, hold, w), forearm: 1.6)
+        stringHand.entity.position = simd_mix(wrist, at, V3(repeating: w)); stringHand.entity.orientation = simd_slerp(free, turn, w)
     }
 }
 
