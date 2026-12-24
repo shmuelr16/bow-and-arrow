@@ -29,7 +29,7 @@ There is nothing to calibrate and no need to hold still. Or play with the trackp
 
 A 3D range at sunset: detailed hands on a bow whose limbs bend, a string that stretches, arrows that fall with gravity and stick, and sounds made in code. Your bow hand moves the bow. Your other hand draws and releases; the game places it on the string.
 
-The target, its stand and the trees are simple stand-ins for now. Picture sharpness adjusts by itself to keep the game smooth.
+The target, its stand, the fences, the signpost and the lanterns were designed in Claude's 3D Builds and converted to USDZ (`Resources/Props`). Their wood grain and rope are painted in code. The trees are still simple. Picture sharpness adjusts by itself to keep the game smooth.
 
 ## Detection view
 
@@ -61,4 +61,4 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and Reality
 
 - [x] Stage 1: camera, detection view, and aim, draw and release detection
 - [x] Stage 2: detailed hands, the bow, and shooting at one target
-- [ ] Stage 3: game modes, moving targets, wind and the follow camera are done; crafted props, a richer forest and polish are next
+- [ ] Stage 3: game modes, moving targets, wind, the follow camera and crafted props are done; a richer forest and polish are next

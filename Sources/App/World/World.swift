@@ -41,7 +41,7 @@ import simd
             func light(_ c: NSColor, _ i: Float, _ from: V3) -> DirectionalLight { let l = DirectionalLight(); l.light.color = c; l.light.intensity = i; l.look(at: .zero, from: from, relativeTo: nil); root.addChild(l); return l }
             let sun = light(NSColor(red: 1, green: 0.76, blue: 0.52, alpha: 1), 3800, V3(-0.75, 0.75, -0.35)); sun.shadow = .init(maximumDistance: 5, depthBias: 1.5)
             _ = light(NSColor(red: 1, green: 0.84, blue: 0.70, alpha: 1), 900, V3(-0.25, 0.7, 1))
-            try Scenery.build(into: root); try Scenery.sky(sky, around: head)
+            try await Props.load(); try Scenery.build(into: root); Props.surroundings(into: root); try Scenery.sky(sky, around: head)
             bow = try BowEntity(); bow.entity.position = Self.bowPlace; rig.addChild(bow.entity)
             nocked = try ArrowModel.make(); rig.addChild(nocked)
             let skin = try HandEntity.material(hands.textures)

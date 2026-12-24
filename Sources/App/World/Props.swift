@@ -27,9 +27,7 @@ import simd
         guard m.kind == .round else { return nil }
         let e = Entity(); e.position = V3(m.home.x, 0, m.home.z)
         if stands(m) {
-            for (x, z) in [(Float(-0.62), Float(-0.20)), (0.62, -0.20), (0, -1.0)] {
-                e.addChild(beam(V3(x * 1.35, 0, z), V3(x * 0.25, 2.5, -0.22), V3(0.075, 0, 0.055)))
-            }
+            e.addChild(model("TargetStand"))
         } else {
             let half = m.swing.x + m.radius + 0.35, top = beamHeight(m)
             for x in [-half, half] { e.addChild(beam(V3(x, 0, -0.08), V3(x, top + 0.12, -0.08), V3(0.11, 0, 0.11))); e.addChild(beam(V3(x - (x < 0 ? -0.5 : 0.5), top, -0.08), V3(x, top - 0.5, -0.08), V3(0.06, 0, 0.06))) }
@@ -47,6 +45,52 @@ import simd
         e.position = (a + b) / 2; e.orientation = simd_quatf(from: V3(0, 1, 0), to: normalize(b - a)); return e
     }
 
+    /// The crafted models, made in 3D Builds. Every mesh inside has one material, named after what it's made of.
+    private static var models: [String: Entity] = [:]
+
+    static func load() async throws {
+        guard models.isEmpty else { return }
+        let grain = Paint.image(512, 512) { u, v in
+            func n(_ x: Float, _ y: Float) -> Float { let a = u * 2 * Float.pi, b = v * 2 * Float.pi; return HandSkin.noise(V3(cos(a) * x + sin(b) * y, sin(a) * x + 5, cos(b) * y + 9)) }
+            let lines = 0.5 + 0.5 * sin(u * 2 * .pi * 34 + 5 * n(2, 1.2)), k = simd_clamp(0.45 + 0.28 * lines + 0.30 * n(26, 2) + 0.16 * n(3, 1), 0, 1)
+            return simd_mix(V3(0.23, 0.14, 0.08), V3(0.56, 0.38, 0.23), V3(repeating: k))
+        }
+        let twist = Paint.image(256, 256) { u, v in V3(0.72, 0.58, 0.38) * (0.62 + 0.38 * abs(sin((u + v) * .pi * 24))) }
+        let coils = Paint.image(512, 512) { u, v in V3(0.74, 0.57, 0.30) * (0.72 + 0.28 * abs(sin(v * .pi * 16)) + 0.12 * HandSkin.noise(V3(u * 180, v * 60, 2))) }
+        let wood = try Paint.material(grain, roughness: 0.85), rope = try Paint.material(twist, roughness: 0.95), straw = try Paint.material(coils, roughness: 0.95)
+        var rails = wood; rails.textureCoordinateTransform = .init(scale: SIMD2(1, 1), rotation: .pi / 2)
+        var glass = Paint.plain(V3(1, 0.80, 0.45), roughness: 0.2); glass.emissiveColor = .init(color: NSColor(srgbRed: 1, green: 0.62, blue: 0.22, alpha: 1)); glass.emissiveIntensity = 1.6; glass.blending = .transparent(opacity: 0.55)
+        var wax = Paint.plain(V3(1, 0.86, 0.62), roughness: 0.6); wax.emissiveColor = glass.emissiveColor; wax.emissiveIntensity = 1.2
+        let looks = ["Wood": wood, "Board": wood, "Rope": rope, "Straw": straw, "Iron": Paint.plain(V3(0.13, 0.12, 0.12), roughness: 0.5, metallic: 0.8), "Glass": glass, "Wax": wax]
+        for name in ["Target", "TargetStand", "Fence", "Signpost", "Lantern"] {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "usdz") else { throw CocoaError(.fileNoSuchFile) }
+            let e = try await Entity(contentsOf: url)
+            dress(e, "", name == "Fence" ? looks.merging(["Wood": rails, "Board": rails]) { $1 } : looks); models[name] = e
+        }
+    }
+    private static func dress(_ e: Entity, _ parent: String, _ looks: [String: PhysicallyBasedMaterial]) {
+        let name = looks.keys.first { e.name.hasPrefix($0) } ?? parent
+        if var m = e.components[ModelComponent.self], let look = looks[name] { m.materials = m.materials.map { _ in look }; e.components.set(m) }
+        for c in e.children { dress(c, name, looks) }
+    }
+    static func model(_ name: String, at p: V3 = .zero, turned a: Float = 0) -> Entity {
+        let e = Entity(); if let m = models[name] { e.addChild(m.clone(recursive: true)) }
+        e.position = p; e.orientation = simd_quatf(angle: a, axis: V3(0, 1, 0)); return e
+    }
+
+    /// What stands around the range. Nothing here is in the way of a target.
+    static func surroundings(into root: Entity) {
+        for x in [4, 6, 8, 10, 12] as [Float] { for side in [-1, 1] as [Float] { root.addChild(model("Fence", at: V3(side * x, 0, -15.5))) } }
+        for side in [-1, 1] as [Float] {
+            let e = model("Lantern", at: V3(side * 3.7, 0, -7.2), turned: side > 0 ? .pi : 0); root.addChild(e)
+            let glow = PointLight(); glow.light.color = NSColor(srgbRed: 1, green: 0.66, blue: 0.32, alpha: 1); glow.light.intensity = 9000; glow.light.attenuationRadius = 5
+            glow.position = V3(0.44, 1.70, 0); e.addChild(glow)
+        }
+        let post = model("Signpost", at: V3(-3.7, 0, -11), turned: 0.3); root.addChild(post)
+        let words = ModelEntity(mesh: .generateText("FOREST\nRANGE", extrusionDepth: 0.004, font: .systemFont(ofSize: 0.125, weight: .heavy), alignment: .center), materials: [Paint.plain(V3(0.93, 0.84, 0.64), roughness: 0.8)])
+        let c = words.visualBounds(relativeTo: words).center; words.position = V3(-c.x, 1.56 - c.y, 0.096); post.addChild(words)
+    }
+
     /// The straw disc with its painted rings. The middle of the face is the origin.
     private static func disc() throws -> Entity {
         let r = Flight.targetRadius
@@ -58,9 +102,7 @@ import simd
                 return k * (0.95 + 0.05 * HandSkin.noise(V3(u * 160, v * 160, 1)))
             }, roughness: 0.85)
         }
-        let e = Entity(), front = ModelEntity(mesh: .generatePlane(width: r * 2, height: r * 2, cornerRadius: r), materials: [face!]); front.position.z = 0.002; e.addChild(front)
-        let straw = ModelEntity(mesh: .generateCylinder(height: 0.16, radius: r + 0.03), materials: [Paint.plain(V3(0.62, 0.47, 0.25), roughness: 0.95)])
-        straw.orientation = simd_quatf(angle: .pi / 2, axis: V3(1, 0, 0)); straw.position.z = -0.081; e.addChild(straw)
+        let e = model("Target"), front = ModelEntity(mesh: .generatePlane(width: r * 2, height: r * 2, cornerRadius: r), materials: [face!]); front.position.z = 0.003; e.addChild(front)
         return e
     }
 
