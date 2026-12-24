@@ -10,9 +10,11 @@ import simd
     /// What the controls say now, with the aim already helped toward the target.
     var input: () -> (state: ArcheryOutput, aim: CGPoint) = { (ArcheryOutput(state: .aiming), .zero) }
     var onLand: (Int) -> Void = { _ in }, onPop: () -> Void = {}
+    var soundOn = true { didSet { sounds?.on = soundOn } }
     /// Where the targets are now, for the aim to settle on.
     var onTargets: ([AimTarget]) -> Void = { _ in }, onBoard: (Game.Board) -> Void = { _ in }
     private(set) var game = Game(.practice)
+    private let forest = Forest()
     private var board: Game.Board?, props: [Int: Entity] = [:], supports: [Entity] = [], scraps: [(entity: Entity, velocity: V3, age: Float)] = []
     /// The arrow the camera flies along with, and how fast time runs.
     private var followed: Entity?, watchUntil: Float = 0, pace: Float = 1, lastFollow: Float = -100
@@ -41,13 +43,13 @@ import simd
             func light(_ c: NSColor, _ i: Float, _ from: V3) -> DirectionalLight { let l = DirectionalLight(); l.light.color = c; l.light.intensity = i; l.look(at: .zero, from: from, relativeTo: nil); root.addChild(l); return l }
             let sun = light(NSColor(red: 1, green: 0.76, blue: 0.52, alpha: 1), 3800, V3(-0.75, 0.75, -0.35)); sun.shadow = .init(maximumDistance: 5, depthBias: 1.5)
             _ = light(NSColor(red: 1, green: 0.84, blue: 0.70, alpha: 1), 900, V3(-0.25, 0.7, 1))
-            try await Props.load(); try Scenery.build(into: root); Props.surroundings(into: root); try Scenery.sky(sky, around: head)
+            try await Props.load(); try Scenery.build(into: root); try forest.plant(into: root); Props.surroundings(into: root); try Scenery.sky(sky, around: head)
             bow = try BowEntity(); bow.entity.position = Self.bowPlace; rig.addChild(bow.entity)
             nocked = try ArrowModel.make(); rig.addChild(nocked)
             let skin = try HandEntity.material(hands.textures)
             bowHand = try HandEntity(mesh: hands.mesh, material: skin, mirrored: true); stringHand = try HandEntity(mesh: hands.mesh, material: skin, mirrored: false)
             rig.addChild(bowHand.entity); rig.addChild(stringHand.entity)
-            placeBowHand(); sounds = Sounds(); ready = true; play(game)
+            placeBowHand(); sounds = Sounds(); sounds?.on = soundOn; ready = true; play(game)
             view.onFrame = { [weak self] in self?.tick($0) }
         } catch { NSLog("The 3D range could not be built: %@", "\(error)") }
     }
@@ -67,7 +69,10 @@ import simd
         }
         for id in props.keys where !game.marks.contains(where: { $0.id == id }) { props.removeValue(forKey: id)?.removeFromParent() }
         onTargets(game.outcome == nil ? game.marks.map { AimTarget(id: $0.id, aim: Sight.aim(toward: $0.place(at: game.time), eye: Self.eye)) } : [])
-        if board != game.board { board = game.board; onBoard(game.board) }
+        if board != game.board {
+            if let o = game.outcome, board?.outcome == nil { sounds?.finish(good: o != .lost) }
+            board = game.board; onBoard(game.board)
+        }
     }
 
     /// The mark that is meant: the one the aim settled on, or the one under the pointer.
@@ -126,6 +131,7 @@ import simd
         let k = CGFloat(1 - exp(-dt * 14)); aim.x += (goal.x - aim.x) * k; aim.y += (goal.y - aim.y) * k; turn()
         let drawing = state.state == .drawing, clock = game.time
         if drawing { game.begin() }
+        forest.update(dt)
         game.tick(dt, paused: state.state == .paused || state.state == .searching)
         if drawing != wasDrawing { wasDrawing = drawing; if drawing { sounds?.draw() } else if sinceShot > 0.3 { sounds?.stopDraw() } }
 

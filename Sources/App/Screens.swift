@@ -155,7 +155,7 @@ struct RangeView: View {
                 .onContinuousHover { if case .active(let p) = $0 { point(p, geo.size) } }
                 .gesture(DragGesture(minimumDistance: 0).onChanged { point($0.location, geo.size); model.pointerPressed = true }.onEnded { _ in model.pointerPressed = false })
                 .allowsHitTesting(model.usesPointer)
-        }
+        }.ignoresSafeArea()     // The same area as the 3D picture, so the ring sits exactly on the aim.
         Text(hint(a)).font(.title2.bold()).padding(.horizontal, 22).padding(.vertical, 12).background(.black.opacity(0.5), in: .capsule)
             .padding(.top, 34).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
         VStack(alignment: .leading, spacing: 6) {
@@ -167,7 +167,10 @@ struct RangeView: View {
                     Button("Recenter aim") { model.recenter() }; Button("Swap hands") { model.swapped.toggle() }; Button("Use the trackpad") { model.usePointer() }
                 }
             }.padding(.top, 6)
-            if !model.usesPointer { Button(model.aimHelp ? "Aim help: on" : "Aim help: off") { model.aimHelp.toggle() } }
+            HStack {
+                if !model.usesPointer { Button(model.aimHelp ? "Aim help: on" : "Aim help: off") { model.aimHelp.toggle() } }
+                Button(model.soundOn ? "Sound: on" : "Sound: off") { model.soundOn.toggle() }
+            }
             Text("Space bar: hold to draw, let go to shoot").font(.callout).foregroundStyle(.white.opacity(0.75))
         }
         .padding(18).background(.black.opacity(0.45), in: .rect(cornerRadius: 16)).padding(28).padding(.top, 12)

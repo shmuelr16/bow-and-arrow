@@ -2,35 +2,43 @@ import AppKit
 import RealityKit
 import simd
 
-/// Ground, trees and sky.
+/// Ground, grass and sky.
 @MainActor enum Scenery {
     static func build(into root: Entity) throws {
-        let grass = Paint.image(1024, 1024) { u, v in
-            // Noise that repeats at the edges, by walking on a torus.
+        // Noise that repeats at the edges, by walking on a torus.
+        @Sendable func color(_ u: Float, _ v: Float) -> V3 {
             func n(_ k: Float) -> Float { let a = u * 2 * Float.pi, b = v * 2 * Float.pi; return HandSkin.noise(V3(cos(a) * k + 7, sin(a) * k + cos(b) * k, sin(b) * k + 3)) }
             let g = n(4) * 0.5 + n(17) * 0.3 + n(60) * 0.35
-            return simd_mix(V3(0.30, 0.33, 0.13), V3(0.50, 0.40, 0.21), V3(repeating: HandSurface.ramp(-0.3, 0.7, g))) * (0.85 + 0.35 * n(120))
+            return simd_mix(V3(0.27, 0.32, 0.12), V3(0.49, 0.40, 0.20), V3(repeating: HandSurface.ramp(-0.3, 0.7, g))) * (0.85 + 0.35 * n(120))
         }
-        let ground = ModelEntity(mesh: .generatePlane(width: 200, depth: 200), materials: [try Paint.material(grass, roughness: 0.95, repeats: 60)]); root.addChild(ground)
+        let tile: Float = 200 / 60
+        root.addChild(ModelEntity(mesh: .generatePlane(width: 200, depth: 200), materials: [try Paint.material(Paint.image(1024, 1024, color), roughness: 0.95, repeats: 60)]))
+        // The worn path. Its edges have the same grass as the ground around it.
+        let wide: Float = 4, long: Float = 12
+        let path = Paint.image(640, 1920) { u, v in
+            let x = (u - 0.5) * wide, z = (v - 0.5) * long - 5, a = (x + 100) / tile, b = (z + 100) / tile, grass = color(a - a.rounded(.down), b - b.rounded(.down))
+            let off = abs(x - Forest.path(z)) + 0.20 * HandSkin.noise(V3(x * 3, z * 3, 5)) + 0.08 * HandSkin.noise(V3(x * 14, z * 14, 8)), ends = HandSurface.ramp(-10.9, -9.2, z) * (1 - HandSurface.ramp(0, 0.9, z))
+            let dirt = V3(0.44, 0.31, 0.20) * (0.92 + 0.16 * HandSkin.noise(V3(x * 22, z * 22, 1)) + 0.22 * HandSkin.noise(V3(x * 75, z * 75, 3)) + 0.16 * HandSkin.noise(V3(x * 5, z * 5, 2)))
+            return simd_mix(grass, dirt, V3(repeating: (1 - HandSurface.ramp(0.28, 0.72, off)) * ends * 0.88))
+        }
+        let strip = ModelEntity(mesh: .generatePlane(width: wide, depth: long), materials: [try Paint.material(path, roughness: 0.95)]); strip.position = V3(0, 0.004, -5); root.addChild(strip)
 
         var seed: UInt64 = 11
         func random() -> Float { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Float(seed >> 40) / Float(1 << 24) }
         var blades = HandMesh()
-        for _ in 0..<5200 {
-            let z = -1.6 - 13 * pow(random(), 1.3), x = (random() - 0.5) * (4 + -z * 1.7), h = 0.05 + 0.11 * random(), a = random() * .pi, w = V3(cos(a), 0, sin(a)) * 0.004, lean = V3(random() - 0.5, 0, random() - 0.5) * 0.09
-            let k = UInt32(blades.positions.count), p = V3(x, 0, z)
-            blades.positions += [p - w, p + w, p + lean + V3(0, h, 0)]; blades.uvs += [SIMD2(0, 0), SIMD2(1, 0), SIMD2(0.5, 1)]; blades.indices += [k, k + 1, k + 2]
+        for _ in 0..<1500 {
+            // Grass grows in tufts, and hardly at all on the path.
+            let cz = -1.4 - 14 * pow(random(), 1.25), cx = (random() - 0.5) * (4 + -cz * 1.8), tint = random(), tall = 0.6 + 0.8 * random()
+            if abs(cx - Forest.path(cz)) < 0.55, cz > -9.6 { continue }
+            for _ in 0..<6 {
+                let z = cz + (random() - 0.5) * 0.14, x = cx + (random() - 0.5) * 0.14, h = (0.05 + 0.10 * random()) * tall, a = random() * .pi, w = V3(cos(a), 0, sin(a)) * 0.0045, lean = V3(random() - 0.5, 0, random() - 0.5) * 0.11
+                let k = UInt32(blades.positions.count), p = V3(x, 0, z)
+                blades.positions += [p - w, p + w, p + lean + V3(0, h, 0)]; blades.uvs += [SIMD2(tint, 0), SIMD2(tint, 0), SIMD2(tint, 1)]; blades.indices += [k, k + 1, k + 2, k, k + 2, k + 1]
+            }
         }
         blades.normals = blades.positions.map { _ in V3(0, 1, 0) }; blades.tangents = blades.normals.map(HandMesh.tangent)
-        var green = try Paint.material(Paint.image(4, 64) { _, v in simd_mix(V3(0.52, 0.48, 0.20), V3(0.16, 0.20, 0.07), V3(repeating: v)) }, roughness: 0.9); green.faceCulling = .none
+        var green = try Paint.material(Paint.image(32, 64) { u, v in simd_mix(V3(0.15, 0.17, 0.06), simd_mix(V3(0.40, 0.47, 0.16), V3(0.70, 0.56, 0.26), V3(repeating: u)), V3(repeating: v)) }, roughness: 0.9); green.specular = .init(floatLiteral: 0.1)
         root.addChild(ModelEntity(mesh: try SkinnedMesh.make(blades, bones: nil), materials: [green]))
-
-        let pine = try SkinnedMesh.make(tree(&seed), bones: nil), looks = [V3(0.15, 0.225, 0.125), V3(0.23, 0.235, 0.17), V3(0.38, 0.28, 0.25)].map { c -> PhysicallyBasedMaterial in var m = Paint.plain(c, roughness: 0.95); m.faceCulling = .none; return m }
-        for i in 0..<120 {
-            let band = i % 3, far = Float([19, 30, 46][band]) + random() * 9, side = (random() - 0.5) * 2.5
-            let t = ModelEntity(mesh: pine, materials: [looks[band]]), s = 0.8 + random() * 0.7 + Float(band) * 0.15
-            t.position = V3(sin(side) * far, 0, -cos(side) * far); t.scale = V3(s, s * (0.9 + random() * 0.35), s); t.orientation = simd_quatf(angle: random() * 6.28, axis: V3(0, 1, 0)); root.addChild(t)
-        }
     }
 
     /// The painted sky on the inside of a ball that moves with the player's eyes but doesn't turn.
@@ -44,17 +52,5 @@ import simd
         m.tangents = m.normals.map(HandMesh.tangent)
         var look = UnlitMaterial(applyPostProcessToneMap: false); look.color = .init(tint: .white, texture: .init(try TextureResource(image: image, options: .init(semantic: .color)))); look.faceCulling = .none
         let ball = ModelEntity(mesh: try SkinnedMesh.make(m, bones: nil), materials: [look]); ball.position = World.eye; head.parent?.addChild(ball)
-    }
-
-    private static func tree(_ seed: inout UInt64) -> HandMesh {
-        var m = HandMesh(); let n = 22
-        func cone(_ y: Float, _ r: Float, _ h: Float, _ jag: Float) {
-            let k = UInt32(m.positions.count); m.positions.append(V3(0, y + h, 0)); m.uvs.append(.zero)
-            for i in 0..<n { let a = Float(i) / Float(n) * 2 * .pi, q = r * (i % 2 == 0 ? 1 : 1 - jag) * (1 + 0.12 * sin(Float(i) * 2.7 + y * 5)); m.positions.append(V3(cos(a) * q, y - (i % 2 == 0 ? jag * 0.35 : 0), sin(a) * q)); m.uvs.append(.zero) }
-            for i in 0..<UInt32(n) { m.indices += [k, k + 1 + (i + 1) % UInt32(n), k + 1 + i] }
-        }
-        cone(0, 0.16, 5, 0)
-        for i in 0..<9 { let t = Float(i) / 8; cone(0.9 + t * 5.0, 1.65 * (1 - t) + 0.28, 1.35 - t * 0.35, 0.34) }
-        m.smooth(); return m
     }
 }

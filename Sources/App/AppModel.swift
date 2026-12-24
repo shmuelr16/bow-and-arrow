@@ -78,6 +78,7 @@ import Observation
     func openCameraSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
     }
+    var soundOn = true { didSet { MainActor.assumeIsolated { world?.soundOn = soundOn } } }
     var aimHelp = true { didSet { engine.set(aimHelp: aimHelp) } }
 
     /// The space bar draws while held and shoots when let go, next to the hands or the trackpad.

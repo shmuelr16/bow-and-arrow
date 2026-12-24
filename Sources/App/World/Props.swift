@@ -5,7 +5,8 @@ import simd
 /// The things on the range that can be hit, and what holds them up.
 @MainActor enum Props {
     static let balloonColors = [V3(0.86, 0.20, 0.17), V3(0.95, 0.62, 0.12), V3(0.16, 0.50, 0.70), V3(0.45, 0.62, 0.20), V3(0.62, 0.26, 0.55)]
-    private static let wood = Paint.plain(V3(0.34, 0.215, 0.125), roughness: 0.8), rope = Paint.plain(V3(0.66, 0.54, 0.36), roughness: 0.95)
+    private static var wood = Paint.plain(V3(0.34, 0.215, 0.125), roughness: 0.8)
+    private static let rope = Paint.plain(V3(0.66, 0.54, 0.36), roughness: 0.95)
     private static var face: PhysicallyBasedMaterial?
     private static let ball = MeshResource.generateSphere(radius: 1)
 
@@ -58,6 +59,7 @@ import simd
         let twist = Paint.image(256, 256) { u, v in V3(0.72, 0.58, 0.38) * (0.62 + 0.38 * abs(sin((u + v) * .pi * 24))) }
         let coils = Paint.image(512, 512) { u, v in V3(0.74, 0.57, 0.30) * (0.72 + 0.28 * abs(sin(v * .pi * 16)) + 0.12 * HandSkin.noise(V3(u * 180, v * 60, 2))) }
         let wood = try Paint.material(grain, roughness: 0.85), rope = try Paint.material(twist, roughness: 0.95), straw = try Paint.material(coils, roughness: 0.95)
+        self.wood = wood; self.wood.textureCoordinateTransform = .init(scale: SIMD2(0.12, 2))
         var rails = wood; rails.textureCoordinateTransform = .init(scale: SIMD2(1, 1), rotation: .pi / 2)
         var glass = Paint.plain(V3(1, 0.80, 0.45), roughness: 0.2); glass.emissiveColor = .init(color: NSColor(srgbRed: 1, green: 0.62, blue: 0.22, alpha: 1)); glass.emissiveIntensity = 1.6; glass.blending = .transparent(opacity: 0.55)
         var wax = Paint.plain(V3(1, 0.86, 0.62), roughness: 0.6); wax.emissiveColor = glass.emissiveColor; wax.emissiveIntensity = 1.2
