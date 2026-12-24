@@ -1,30 +1,30 @@
-# חץ וקשת: הנחיות לקלוד קוד
+# Bow and Arrow: instructions for Claude Code
 
-משחק קשתות תלת־ממדי למק ששולטים בו בתנועות גוף דרך המצלמה.
+A 3D archery game for Mac, controlled by body movement through the camera.
 
-## כללים קבועים
+## Fixed rules
 
-- אפליקציית מק נייטיב ב־Swift. בלי Electron ובלי דפדפן עטוף.
-- התוצר הוא אפליקציה מוכנה (`.app`) שמותקנת ב־`/Applications` ונפתחת בלחיצה כפולה. אסור לדרוש פקודת הרצה.
-- כל זיהוי התנועה רץ על המחשב. לא שומרים תמונות או וידאו מהמצלמה ולא שולחים אותם.
-- הממשק בעברית, מימין לשמאל.
-- לדבר בעברית עם המשתמש.
-- עיצוב מקורי בלבד: בלי דמויות, שמות או עיצובים ממשחקים וסרטים קיימים.
+- A native Mac app in Swift. No Electron and no wrapped browser.
+- The deliverable is a finished app (`.app`), installed in `/Applications` and opened with a double-click. Never require a run command.
+- All motion detection runs on the computer. Never save or send images or video from the camera.
+- The in-game interface is in English.
+- Talk to the user in Hebrew.
+- Original design only: no characters, names or designs from existing games or films.
 
-## קומיטים
+## Commits
 
-- אסור לכתוב פרטים אישיים בהודעות קומיט, בקוד או בקבצים.
-- לפני הקומיט הראשון לוודא ש־`git config user.email` בריפו הזה הוא כתובת ה־noreply של GitHub.
+- Never put personal details in commit messages, code or files.
+- Before the first commit, make sure `git config user.email` in this repo is the GitHub noreply address.
 
-## טכנולוגיות
+## Technologies
 
-- SwiftUI לממשק, RealityKit לתלת־ממד
-- AVFoundation למצלמה
-- Vision לזיהוי מפרקי הגוף והידיים
-- יעד: macOS 15 ומעלה
+- SwiftUI for the interface, RealityKit for 3D
+- AVFoundation for the camera
+- Vision for detecting body and hand joints
+- Target: macOS 15 and later
 
-## עיקרון הזיהוי
+## Detection principles
 
-- אחוז הזיהוי שמוצג הוא ערך הביטחון האמיתי ש־Vision מחזיר, לא מספר מומצא.
-- עיבוד המצלמה רץ בנפרד מהציור, כדי שהמשחק יישאר חלק.
-- כשהגוף יוצא מהתמונה המשחק נעצר, ולא יורה בטעות.
+- The confidence shown on screen is the real confidence value that Vision returns, never an invented number.
+- Camera processing runs separately from rendering, so the game stays smooth.
+- When the body leaves the frame the game pauses, and never fires by mistake.
