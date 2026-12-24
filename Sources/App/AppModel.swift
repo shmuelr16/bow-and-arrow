@@ -11,7 +11,7 @@ import Observation
     var cameraExpanded = false
     var cameraHidden = false
     /// Trackpad or mouse instead of the camera.
-    var usesPointer = false
+    var usesPointer = false { didSet { MainActor.assumeIsolated { world?.view.fullSpeed = usesPointer } } }
     var pointer = CGPoint.zero
     var pointerPressed = false
     /// The numbers under the camera image. Refreshed twice a second so they can be read.
@@ -67,7 +67,7 @@ import Observation
         camera.start { [self] error in
             guard error == nil else { phase = .noCamera; return }
             cameraRunning = true
-            usesPointer = false; pointerTimer?.invalidate(); engine.restart(); phase = .range
+            usesPointer = false; pointerTimer?.invalidate(); recenter(); phase = .range
         }
     }
     func openCameraSettings() {
@@ -83,13 +83,16 @@ import Observation
         }
     }
     /// Makes the place where the hand is now the middle of the aim.
-    func recenter() { engine.restart() }
+    func recenter() { engine.restart(swapped: swapped) }
+    /// For left-handed players: the right hand holds the bow.
+    var swapped = false { didSet { recenter() } }
 
     /// The target is straight ahead, so that is where the aim is helped to.
-    func assisted(_ aim: CGPoint) -> CGPoint { usesPointer ? aim : AimAssist.apply(aim, target: .zero, radius: 0.45) }
+    func assisted(_ aim: CGPoint) -> CGPoint { usesPointer ? aim : AimAssist.apply(aim, target: .zero, radius: 0.6) }
 
     @ObservationIgnored @MainActor private(set) lazy var world: World? = {
         guard let w = try? World() else { return nil }
+        w.view.fullSpeed = usesPointer
         w.input = { [weak self] in guard let self else { return (ArcheryOutput(state: .paused), .zero) }; return (snapshot.archery, assisted(snapshot.archery.aim)) }
         w.onLand = { [weak self] in self?.lastScore = $0; self?.landedAt = CACurrentMediaTime(); self?.total += $0; self?.landed += 1 }
         return w

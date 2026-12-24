@@ -1,4 +1,5 @@
 import XCTest
+import simd
 
 final class ArcheryTests: XCTestCase {
     /// Plays at 30 fps, with a finger reading on every fifth frame, like the real detector.
@@ -6,10 +7,14 @@ final class ArcheryTests: XCTestCase {
         var it = ArcheryInterpreter(), t = 0.0, frame = 0, shots: [Double] = [], states: [ShotState] = [], last = ArcheryOutput(state: .searching)
         var at = CGPoint(x: 0.5, y: 0.5), sway = CGPoint.zero, noise = 0.0, fingerNoise = 0.0, seed: UInt64 = 7
         mutating func random() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 33) / Double(1 << 31) * 2 - 1 }
+        var bowOpenness: Double? = 0.1, bowVisible = true, stringVisible = true, playerVisible = true
+        /// `openness` is the string hand's; `visible` covers both hands.
         mutating func step(_ openness: Double?, visible: Bool = true) {
-            let p = CGPoint(x: at.x + sway.x + random() * noise, y: at.y + sway.y + random() * noise)
-            let reading = frame % 5 == 0 ? openness.map { FingerReading(openness: $0 + random() * fingerNoise, confidence: 0.7) } : nil
-            last = it.update(.init(time: t, hand: visible ? p : nil, torso: CGPoint(x: 0.5 + sway.x, y: 0.7 + sway.y), fingers: reading, aspect: 1))
+            let p = CGPoint(x: at.x + sway.x + random() * noise, y: at.y + sway.y + random() * noise), q = CGPoint(x: 0.8 + sway.x, y: 0.5 + sway.y)
+            func reading(_ o: Double?, _ seen: Bool) -> FingerReading? { frame % 5 == 0 && seen ? o.map { FingerReading(openness: $0 + random() * fingerNoise, confidence: 0.7) } : nil }
+            let bow = visible && bowVisible, string = visible && stringVisible
+            last = it.update(.init(time: t, bowHand: bow ? p : nil, stringHand: string ? q : nil, bowFingers: reading(bowOpenness, bow), stringFingers: reading(openness, string),
+                                   torso: visible || playerVisible ? CGPoint(x: 0.5 + sway.x, y: 0.7 + sway.y) : nil, playerVisible: playerVisible, aspect: 1))
             if let p = last.shotPower { shots.append(p) }
             if states.last != last.state { states.append(last.state) }
             t += 1.0 / 30; frame += 1
@@ -58,10 +63,57 @@ final class ArcheryTests: XCTestCase {
         r.show(open, 1); XCTAssertEqual(r.shots.count, 1)
     }
     func testLeavingPausesAndNeverFires() {
-        var r = Rig(); r.show(open, 1); r.show(fist, 1.4); r.show(nil, 2, visible: false)
+        var r = Rig(); r.show(open, 1); r.show(fist, 1.4); r.playerVisible = false; r.show(nil, 4, visible: false)
         XCTAssertEqual(r.last.state, .paused)
         r.show(open, 1); XCTAssertTrue(r.shots.isEmpty)
-        r.show(nil, 2, visible: false); r.show(fist, 1.5); XCTAssertEqual(r.last.state, .aiming, "must show an open hand first")
+        r.show(nil, 4, visible: false); r.show(fist, 1.5); XCTAssertEqual(r.last.state, .aiming, "must show an open hand first")
+    }
+
+    // MARK: Hands that disappear
+
+    /// The complaint: detection drops out every second. The game must not care.
+    func testHandsThatKeepVanishingChangeNothing() {
+        var r = Rig(); r.show(open, 1)
+        for i in 0..<300 { r.stringVisible = i % 30 < 15; r.bowVisible = i % 40 > 18; r.step(fist) }
+        XCTAssertEqual(r.states, [.aiming, .drawing]); XCTAssertTrue(r.shots.isEmpty)
+        r.stringVisible = true; r.show(open, 1); XCTAssertEqual(r.shots.count, 1)
+    }
+    func testPlayerInViewWithoutHandsIsNotPaused() {
+        var r = Rig(); r.show(open, 1); r.show(nil, 8, visible: false); XCTAssertEqual(r.states, [.aiming])
+    }
+    func testAimWaitsForTheBowHand() {
+        var r = Rig(); r.show(open, 1); r.at.x = 0.6; r.show(open, 1); let before = r.last.aim.x
+        r.bowVisible = false; r.show(open, 2); XCTAssertEqual(r.last.aim.x, before, accuracy: 0.0001)
+        r.bowVisible = true; r.show(open, 0.2); XCTAssertEqual(r.last.aim.x, before, accuracy: 0.05)
+    }
+    func testLongLostStringHandLetsDownWithoutShooting() {
+        var r = Rig(); r.show(open, 1); r.show(fist, 1.4); r.stringVisible = false; r.show(nil, 7)
+        XCTAssertEqual(r.last.state, .aiming); XCTAssertTrue(r.shots.isEmpty)
+    }
+    func testBowFistNeverDrawsWhenTheOtherHandDisappears() {
+        var r = Rig(); r.bowOpenness = open; r.show(open, 1); r.bowOpenness = fist; r.show(open, 1)
+        r.stringVisible = false; r.show(nil, 6); XCTAssertEqual(r.states, [.aiming])
+    }
+    func testOneHandAloneCanPlay() {
+        var r = Rig(); r.stringVisible = false; r.bowOpenness = open; r.show(nil, 1); XCTAssertTrue(r.last.oneHanded)
+        r.bowOpenness = fist; r.show(nil, 1.4); XCTAssertEqual(r.last.state, .drawing)
+        r.bowOpenness = open; r.show(nil, 1); XCTAssertEqual(r.shots.count, 1)
+    }
+    /// Someone who only roughly follows the target, trembles and sways should still hit well.
+    func testClumsyPlayerHitsTheTarget() {
+        var scores: [Int] = []
+        for n in 0..<20 {
+            var r = Rig(); r.seed = UInt64(n * 7919 + 3); r.noise = 0.01; r.fingerNoise = 0.1; r.show(open, 1)
+            let missBy = CGPoint(x: r.random() * 0.06, y: r.random() * 0.06)
+            r.at.x += missBy.x; r.at.y += missBy.y; r.show(open, 0.5)
+            for i in 0..<45 { r.sway.x = 0.04 * sin(Double(i) * 0.1); r.step(fist) }
+            var aim: CGPoint?
+            for _ in 0..<30 where aim == nil { r.step(open); if r.last.shotPower != nil { aim = r.last.aim } }
+            guard let aim else { XCTFail("no shot"); continue }
+            let a = AimAssist.apply(aim, target: .zero, radius: 0.6), d = Sight.turn(a).act(V3(0, 0, -Flight.targetDistance)) - V3(0, 0, -Flight.targetDistance)
+            scores.append(Flight.score(length(SIMD2(d.x, d.y))))
+        }
+        print("CLUMSY", scores); XCTAssertGreaterThan(Double(scores.reduce(0, +)) / 20, 7)
     }
     func testTrackpad() {
         var p = PointerArchery()

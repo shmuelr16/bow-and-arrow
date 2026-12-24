@@ -4,17 +4,19 @@ A 3D archery game for Mac that you control with your body, through the computer'
 
 ## How to play
 
-Sit at your Mac and raise one hand.
+Sit at your Mac and raise both hands.
 
-- Move your hand to aim.
-- Make a fist to draw. The power fills by itself in a second.
-- Open your hand to shoot.
+- Move your left hand to aim. It can be open or closed.
+- Make a fist with your right hand to draw. The power fills by itself in a second.
+- Open your right hand to shoot.
+- **Swap hands** changes which hand does what. If only one hand is in view for three seconds, it does both jobs.
+- The hands don't need to stay still or stay in view. The game waits for a hand that disappears, and never shoots because of it.
 
 There is nothing to calibrate and no need to hold still. Or play with the trackpad: point, hold to draw, let go to shoot.
 
 ## The range
 
-A 3D range at sunset: detailed hands on a bow whose limbs bend, a string that stretches, arrows that fall with gravity and stick, and sounds made in code. Your hand moves the bow; the game moves the second hand on the string. Weak shots drop lower.
+A 3D range at sunset: detailed hands on a bow whose limbs bend, a string that stretches, arrows that fall with gravity and stick, and sounds made in code. Your bow hand moves the bow. Your other hand draws and releases; the game places it on the string. Weak shots drop lower.
 
 The target, its stand and the trees are simple stand-ins for now. Picture sharpness adjusts by itself to keep the game smooth.
 
@@ -25,7 +27,7 @@ A camera window in the corner shows what the computer sees: the live mirrored im
 The label under the image shows:
 
 - **State:** searching, paused, aiming, drawing or released.
-- **Hand %:** the average of the confidence values Vision reports for the visible joints of the playing hand. Vision's single whole-hand value was 1.0 in every test, so it is not used.
+- **Hand %:** the average of the confidence values Vision reports for the visible joints of the clearer hand. Vision's single whole-hand value was 1.0 in every test, so it is not used.
 - **FPS:** camera frames tracked per second.
 - **Vision /s:** how many times a second Vision finds the hand. Optical flow follows it on the frames in between.
 
@@ -40,7 +42,7 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, with Realit
 
 ## Known limits
 
-- On Macs without a Neural Engine (Intel), Vision takes about 30 seconds to load each time the game opens, then finds joints about 6 times a second.
+- On Macs without a Neural Engine (Intel), Vision takes about 12 seconds to load each time the game opens, then finds hands about 4 to 5 times a second while the 3D view runs.
 - Poor light makes hand detection much worse. The game says when the picture is too dark.
 - The app is signed for local use, not notarized for sharing.
 

@@ -6,13 +6,16 @@ struct TrackingSnapshot {
     var time = 0.0
     var body: BodyPose?
     var hands: [Side: HandPose] = [:]
+    /// Where each hand is, even when only the body model can tell.
+    var palms: [Side: CGPoint] = [:]
+    var bowSide = Side.left
     var archery = ArcheryOutput(state: .searching)
     var cameraFPS = 0.0
     var visionFPS = 0.0
     var aspect: CGFloat = 16.0 / 9
     /// The picture is too dark for reliable detection.
     var tooDark = false
-    /// Mean of Vision's joint values for the playing hand.
+    /// Mean of Vision's joint values for the clearer hand.
     var handConfidence: Float?
     /// False until Vision has answered once.
     var visionReady = false
@@ -29,18 +32,18 @@ final class TrackingEngine {
     private var body: BodyPose?, hands: [Side: HandPose] = [:]
     private var bodyMisses = 0, lastBodyTime = 0.0, handMisses: [Side: Int] = [:]
     private var lastHandTime = 0.0
-    private var fingers: FingerReading?
+    private var fingers: [Side: FingerReading] = [:]
     private var bodyFilters: [BodyJoint: OneEuroFilter] = [:]
     private var handFilters: [Side: [HandJoint: OneEuroFilter]] = [:]
     private var frameTimes: [Double] = []
-    private var interpreter = ArcheryInterpreter(), playing: HandPose?, playingMisses = 0, handTimes: [Double] = [], bodyAskedAt = 0.0, brightness: Float = 128
+    private var interpreter = ArcheryInterpreter(), bowSide = Side.left, palmOffset: [Side: CGPoint] = [:], handTimes: [Double] = [], bodyAskedAt = 0.0, brightness: Float = 128
     #if DEBUG
     private var busy = 0.0
     #endif
     private var bodyReady = false, handsReady = false
 
-    /// Loads Vision's models on a blank frame at launch. Without a Neural Engine this takes around 20 to
-    /// 30 seconds every launch, and Vision blocks all detection meanwhile, even on another device.
+    /// Loads Vision's models on a blank frame at launch. Without a Neural Engine this takes around 10 to
+    /// 15 seconds every launch, and Vision blocks all detection meanwhile, even on another device.
     func warmUp() {
         var blank: CVPixelBuffer?
         CVPixelBufferCreate(nil, 1280, 720, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &blank)
@@ -52,7 +55,7 @@ final class TrackingEngine {
         }
     }
 
-    func restart() { queue.async { self.interpreter = ArcheryInterpreter() } }
+    func restart(swapped: Bool = false) { queue.async { self.bowSide = swapped ? .right : .left; self.interpreter = ArcheryInterpreter() } }
 
     /// Called on `queue` for every camera frame.
     func process(_ pixels: CVPixelBuffer, time: Double) {
@@ -68,21 +71,20 @@ final class TrackingEngine {
         if let image = Self.luma(pixels) {
             if let last = history.latest {
                 body = body.map { OpticalFlow.advance($0, from: last, to: image) }
-                playing = playing.map { OpticalFlow.advance($0, from: last, to: image) }
                 hands = hands.mapValues { OpticalFlow.advance($0, from: last, to: image) }
             }
             history.append(image, index: index)
             let small = image.levels.last!.pixels
             brightness += 0.1 * (vDSP.mean(small) - brightness)
         }
-        // The body only steadies the aim, so it runs less often and leaves the time to the hands.
+        // The body steadies the aim and stands in for a lost hand. It runs less often and leaves the time to the hands.
         if time - bodyAskedAt > 0.3 {
             bodyAskedAt = time
             bodyDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(bodies: $0, index: index, time: time, aspect: aspect) }
         }
         handDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(hands: $0, index: index, time: time, aspect: aspect) }
         if time - lastBodyTime > 1.2 { body = nil }
-        if time - lastHandTime > 1.2 { hands = [:]; playing = nil }
+        if time - lastHandTime > 1.2 { hands = [:] }
         publish(time: time, aspect: aspect)
     }
 
@@ -112,28 +114,38 @@ final class TrackingEngine {
         for side in Side.allCases {
             if let pose = assigned[side] { hands[side] = pose; handMisses[side] = 0 } else {
                 handMisses[side, default: 0] += 1
-                if handMisses[side]! >= 4 { hands[side] = nil; handFilters[side] = nil }
+                // Optical flow carries a missed hand for about a second.
+                if handMisses[side]! >= 6 { hands[side] = nil; handFilters[side] = nil }
             }
+            if let pose = assigned[side], let r = pose.fingerReading(aspect: aspect) { fingers[side] = r }
         }
-        // Stay with the same hand by its place in the picture; left or right doesn't matter.
-        let choice: HandPose?
-        if let old = playing?.palm {
-            choice = current.compactMap { h in h.pose.palm.map { (h.pose, $0.distance(to: old, aspect: aspect)) } }
-                .filter { $0.1 < 0.35 }.min { $0.1 < $1.1 }?.0
-        } else { choice = current.map(\.pose).max { ($0.size(aspect: aspect) ?? 0) < ($1.size(aspect: aspect) ?? 0) } }
-        if let choice { playing = choice; playingMisses = 0; fingers = choice.fingerReading(aspect: aspect) } else {
-            playingMisses += 1
-            if playingMisses >= 6 { playing = nil }     // Optical flow carries it until then.
+    }
+
+    /// Where a hand is: from the hand model, or from the body's wrist when the hand model can't see it.
+    private func palm(_ side: Side) -> CGPoint? {
+        let wrist = body?.point(.wrist(side))
+        if let p = hands[side]?.palm {
+            if let w = wrist, handMisses[side] == 0 {
+                let o = CGPoint(x: p.x - w.x, y: p.y - w.y), old = palmOffset[side] ?? o
+                if hypot(o.x, o.y) < 0.25 { palmOffset[side] = CGPoint(x: old.x + 0.2 * (o.x - old.x), y: old.y + 0.2 * (o.y - old.y)) }
+            }
+            return p
         }
+        // The wrist is shifted to where the palm was, so the change isn't seen as a movement.
+        guard let w = wrist, let o = palmOffset[side] else { return nil }
+        return CGPoint(x: w.x + o.x, y: w.y + o.y)
     }
 
     private func publish(time: Double, aspect: CGFloat) {
         frameTimes.append(time); frameTimes.removeAll { time - $0 > 1 }
         var s = TrackingSnapshot(time: time, aspect: aspect)
-        s.archery = interpreter.update(.init(time: time, hand: playing?.palm, torso: body?.point(.neck), fingers: fingers, aspect: aspect))
-        s.handConfidence = playing?.confidence
+        s.palms = [.left: palm(.left), .right: palm(.right)].compactMapValues { $0 }
+        s.archery = interpreter.update(.init(time: time, bowHand: s.palms[bowSide], stringHand: s.palms[bowSide.other], bowFingers: fingers[bowSide], stringFingers: fingers[bowSide.other],
+                                             torso: body?.point(.neck), playerVisible: body != nil, aspect: aspect))
+        s.bowSide = bowSide
+        s.handConfidence = hands.values.map(\.confidence).max()
         s.tooDark = brightness < 45
-        fingers = nil
+        fingers = [:]
         s.body = body
         if let joints = body?.joints {
             for (j, p) in joints { s.body!.joints[j]!.position = bodyFilters[j, default: OneEuroFilter(minCutoff: 3, beta: 25)].filter(p.position, at: time) }

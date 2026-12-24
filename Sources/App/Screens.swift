@@ -102,13 +102,13 @@ struct WelcomeView: View {
     var body: some View {
         Panel {
             Text("Bow and Arrow").font(.system(size: 44, weight: .bold, design: .serif))
-            Text("Aim with one hand in front of the camera. Stay in your chair and move as you like.").font(.title3)
+            Text("Hold up two hands: one aims the bow, the other pulls the string. Stay in your chair and move as you like.").font(.title3)
             VStack(alignment: .leading, spacing: 10) {
                 Label("Everything runs on this Mac", systemImage: "laptopcomputer")
                 Label("The camera image is never saved", systemImage: "internaldrive")
                 Label("Nothing is ever sent anywhere", systemImage: "wifi.slash")
             }.foregroundStyle(.white.opacity(0.85))
-            Label("Fist to draw, open hand to shoot", systemImage: "hand.raised").font(.headline)
+            Label("Left hand aims. Right hand: fist to draw, open to shoot", systemImage: "hand.raised").font(.headline)
             HStack(spacing: 14) {
                 BigButton(title: "Play with the camera", action: model.requestCamera)
                 Button("Play with the trackpad") { model.usePointer() }.buttonStyle(.link)
@@ -129,12 +129,13 @@ struct RangeView: View {
     private func point(_ p: CGPoint, _ s: CGSize) {
         model.pointer = Sight.aim(at: p, s)
     }
+    private var pulling: String { model.swapped ? "left" : "right" }
     private func hint(_ a: ArcheryOutput) -> String {
         if a.state != .drawing, CACurrentMediaTime() - model.landedAt < 1.6, let s = model.lastScore { return s == 10 ? "Bullseye! 10 points" : s > 0 ? "\(s) points" : "Missed" }
         if model.usesPointer { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
         switch a.state {
-        case .searching, .paused: return "Raise one hand"
-        case .aiming: return a.ready ? "Aim, then make a fist to draw" : "Open your hand"
+        case .searching, .paused: return "Raise your hands"
+        case .aiming: return !a.ready ? "Open your \(pulling) hand" : a.oneHanded ? "One hand: aim, then make a fist to draw" : "Aim, then make a \(pulling) fist to draw"
         case .drawing: return "Open your hand to shoot"
         case .released: return "Shot!"
         }
@@ -165,7 +166,7 @@ struct RangeView: View {
             if model.snapshot.tooDark { Label("It's dark. More light helps the camera a lot.", systemImage: "lightbulb").foregroundStyle(Color.ember) }
             HStack {
                 if model.usesPointer { Button("Use the camera") { model.requestCamera() } } else {
-                    Button("Recenter aim") { model.recenter() }; Button("Use the trackpad") { model.usePointer() }
+                    Button("Recenter aim") { model.recenter() }; Button("Swap hands") { model.swapped.toggle() }; Button("Use the trackpad") { model.usePointer() }
                 }
             }.padding(.top, 6)
         }
@@ -173,8 +174,8 @@ struct RangeView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         if a.state == .paused || a.state == .searching {
             Panel {
-                Text(!model.snapshot.visionReady ? "Preparing detection" : a.state == .paused ? "Paused" : "Looking for your hand").font(.title.bold())
-                Text(!model.snapshot.visionReady ? "On Intel Macs this takes about 30 seconds each time the game opens." : "Raise one hand so the camera can see it. You can stay seated.")
+                Text(!model.snapshot.visionReady ? "Preparing detection" : a.state == .paused ? "Paused" : "Looking for your hands").font(.title.bold())
+                Text(!model.snapshot.visionReady ? "On Intel Macs this takes about 15 seconds each time the game opens." : "Raise your hands so the camera can see them. You can stay seated.")
             }
         }
     }

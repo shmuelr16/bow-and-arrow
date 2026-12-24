@@ -125,8 +125,20 @@ func assignHands(_ hands: [(pose: HandPose, guess: Side?)], body: BodyPose?, pre
         result[p.side] = hands[p.index].pose
         used.insert(p.index)
     }
-    // Vision sometimes calls both hands "left". With one clear match, the other hand is the other side.
-    if hands.count == 2, result.count == 1, let side = result.keys.first, body?.point(.wrist(side.other)) == nil,
-       let rest = hands.indices.first(where: { !used.contains($0) }) { result[side.other] = hands[rest].pose }
+    func place(_ h: HandPose) -> CGPoint? { h.palm ?? h.joints[.wrist]?.position }
+    // A hand that was seen is never thrown away. It gets the free side: where it was last, or the half of the
+    // picture it is in. Vision sometimes calls both hands "left", so its own guess comes last.
+    for i in hands.indices where !used.contains(i) {
+        let free = Side.allCases.filter { result[$0] == nil }
+        guard let p = place(hands[i].pose), let first = free.first else { continue }
+        var side = first
+        if free.count == 2 {
+            if let other = hands.indices.first(where: { $0 != i && !used.contains($0) }), let q = place(hands[other].pose) { side = p.x < q.x ? .left : .right }
+            else if let l = previous[.left].flatMap(place), let r = previous[.right].flatMap(place) { side = p.distance(to: l, aspect: aspect) < p.distance(to: r, aspect: aspect) ? .left : .right }
+            else if previous[.left] != nil { side = .left } else if previous[.right] != nil { side = .right }
+            else { side = hands[i].guess ?? (p.x < 0.5 ? .left : .right) }
+        }
+        result[side] = hands[i].pose; used.insert(i)
+    }
     return result
 }

@@ -12,6 +12,9 @@ import RealityKit
     var sharpness: CGFloat = 1.25 { didSet { resize() } }
     /// Gives up sharpness to stay smooth, and tries for more again after a while.
     var adapts = true
+    /// Hand detection runs on the same graphics chip. In camera mode the picture leaves room for it.
+    var fullSpeed = true { didSet { if fullSpeed != oldValue { calm = 0; if !fullSpeed { sharpness = min(sharpness, StageView.shared) } } } }
+    private static let shared: CGFloat = 0.7
     private var counted = 0, countStart = 0.0, calm = 0
     private let metal = CAMetalLayer(), device = MTLCreateSystemDefaultDevice()!, slots = DispatchSemaphore(value: 2)
     private lazy var queue = device.makeCommandQueue()!
@@ -42,7 +45,7 @@ import RealityKit
         counted += 1
         guard now - countStart > 1.5 else { return }
         let rate = Double(counted) / (now - countStart), first = countStart == 0; counted = 0; countStart = now
-        guard adapts, !first else { return }
+        guard adapts, fullSpeed, !first else { return }
         if rate < 45, sharpness > 0.7 { sharpness = max(sharpness - 0.15, 0.7); calm = 0 }
         else if rate > 56, sharpness < 1.25 { calm += 1; if calm > 8 { sharpness = min(sharpness + 0.15, 1.25); calm = 0 } }
         else { calm = 0 }
@@ -50,6 +53,7 @@ import RealityKit
 
     @objc private func frameDue(_ l: CADisplayLink) {
         let now = l.timestamp, dt = last == 0 ? 1.0 / 60 : min(now - last, 0.1)
+        if !fullSpeed, now - last < 0.029 { return }     // 30 pictures a second, evenly spaced
         // When the graphics chip is behind, skip a frame instead of blocking the whole app.
         // With nothing to draw the renderer never reports completion, so wait for the scene.
         guard renderer.activeCamera != nil, bounds.width > 1, slots.wait(timeout: .now()) == .success else { return }
