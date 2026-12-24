@@ -1,6 +1,27 @@
 # Bow and Arrow
 
-A 3D archery game for Mac that you control with your body, through the computer's camera. No controller and no keyboard.
+[![Tests](https://github.com/shmuelr16/bow-and-arrow/actions/workflows/tests.yml/badge.svg)](https://github.com/shmuelr16/bow-and-arrow/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/shmuelr16/bow-and-arrow)](https://github.com/shmuelr16/bow-and-arrow/releases/latest)
+![macOS 15 or later](https://img.shields.io/badge/macOS-15%2B-black?logo=apple)
+![Swift](https://img.shields.io/badge/Swift-RealityKit-F05138?logo=swift&logoColor=white)
+![Camera images stay on your Mac](https://img.shields.io/badge/camera-stays%20on%20your%20Mac-2ea44f)
+
+A 3D archery game for Mac that you play with your bare hands, through the computer's camera. No controller and no keyboard.
+
+![Drawing the bow at the target](docs/draw.jpg)
+
+| Your fingers, copied | 60 seconds |
+| --- | --- |
+| ![The hand in the game holds up two fingers](docs/hands.jpg) | ![A moving target and balloons](docs/sixty-seconds.jpg) |
+| **Levels** | **Start** |
+| ![Level 8, far away and with wind](docs/levels.jpg) | ![The start screen](docs/start.jpg) |
+
+## Install
+
+1. Download `BowAndArrow-Mac.zip` from the [latest release](https://github.com/shmuelr16/bow-and-arrow/releases/latest) and open it.
+2. Move **Bow and Arrow** to the Applications folder and open it.
+3. The first time, macOS says it can't check the app, because it isn't notarized by Apple. Open **System Settings**, then **Privacy & Security**, scroll down and choose **Open Anyway**.
+4. Allow the camera when macOS asks. Without a camera, play with the trackpad or mouse.
 
 ## How to play
 
@@ -51,13 +72,14 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and Reality
 - `Sources/Core`: tracking and archery rules, with no camera or interface code. Covered by `Tests`.
 - `Sources/App`: camera, Vision, and the interface.
 - `Scripts/install.sh`: builds the app and installs it in `/Applications`. Needs Xcode and XcodeGen.
+- `Scripts/package.sh`: builds the zip for a release.
 - `Scripts/make_icon.swift`: draws the app icon.
 
 ## Known limits
 
 - On Macs without a Neural Engine (Intel), Vision takes about 12 seconds to load each time the game opens, then finds hands about 4 to 5 times a second while the 3D view runs.
 - Poor light makes hand detection much worse. The game says when the picture is too dark.
-- The app is signed for local use, not notarized for sharing.
+- The app is not notarized by Apple, so macOS asks for an extra step the first time.
 
 ## Status
 

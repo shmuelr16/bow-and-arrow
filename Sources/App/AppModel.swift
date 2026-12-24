@@ -8,6 +8,8 @@ import Observation
     var phase = Phase.welcome
     var snapshot = TrackingSnapshot()
     var cameraRunning = false
+    /// The 3D range has been built and can be shown.
+    var rangeReady = false
     var cameraExpanded = false
     var cameraHidden = false
     /// Trackpad or mouse instead of the camera.
@@ -28,6 +30,8 @@ import Observation
     /// The steps of the first shot. Nil once the player knows them.
     var guide: Guide?
     var showsSettings = false
+    /// Development only: the real pointer is ignored while pictures are taken.
+    var posing = false
 
     @ObservationIgnored let engine = TrackingEngine()
     @ObservationIgnored private(set) var camera: CameraSource!
@@ -62,12 +66,22 @@ import Observation
             showsSettings = env["BOW_SETTINGS"] != nil
             return
         }
+        if env["BOW_POINTER"] != nil {
+            posing = true; usePointer(); showsSettings = env["BOW_SETTINGS"] != nil; pointerPressed = env["BOW_DRAWN"] != nil
+            // The game is chosen once the range has been built.
+            if let m = env["BOW_MODE"] { DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [self] in play(m == "levels" ? .levels : .sixty, level: Int(env["BOW_LEVEL"] ?? "") ?? 0) } }
+            return
+        }
         if let screen = env["BOW_SCREEN"].flatMap(Phase.init) { phase = screen; return }
         #endif
         if AVCaptureDevice.authorizationStatus(for: .video) == .authorized { startCamera() }
     }
 
     func requestCamera() {
+        #if DEBUG
+        // Pictures for the README are taken in this mode. The camera must never appear in them.
+        if ProcessInfo.processInfo.environment["BOW_POINTER"] != nil { return }
+        #endif
         guard camera != nil else { return }     // The hand studio runs without a camera.
         AVCaptureDevice.requestAccess(for: .video) { ok in
             DispatchQueue.main.async { if ok { self.startCamera() } else { self.phase = .denied } }

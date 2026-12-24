@@ -37,8 +37,9 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            // Built while the player is still on the first screen.
-            DuskBackground().task { await model.world?.load() }
+            // One range behind every screen. Until it has been built, an out of focus picture of it stands in.
+            Backdrop().task { await model.world?.load(); withAnimation(.easeInOut(duration: 1)) { model.rangeReady = true } }
+            if model.rangeReady, let world = model.world { WorldView(world: world).ignoresSafeArea().transition(.opacity) }
             switch model.phase {
             case .welcome: WelcomeView()
             case .denied: MessageView(icon: "video.slash", title: "The camera is turned off",
@@ -64,27 +65,9 @@ struct RootView: View {
     }
 }
 
-/// A quiet sunset with pine silhouettes, behind the first screen and the messages.
-struct DuskBackground: View {
-    var body: some View {
-        Canvas { g, s in
-            g.fill(Path(CGRect(origin: .zero, size: s)), with: .linearGradient(Gradient(colors: [Color(red: 0.13, green: 0.12, blue: 0.27), Color(red: 0.5, green: 0.24, blue: 0.33), Color(red: 0.95, green: 0.55, blue: 0.3)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: s.height * 0.8)))
-            for layer in 0..<3 {
-                let depth = Double(layer), base = s.height * (0.74 + depth * 0.1), n = 16 - layer * 3
-                let shade = GraphicsContext.Shading.color(Color(red: 0.24 - depth * 0.085, green: 0.15 - depth * 0.045, blue: 0.23 - depth * 0.07))
-                g.fill(Path(CGRect(x: 0, y: base - 1, width: s.width, height: s.height)), with: shade)
-                for i in 0...n {
-                    let wobble = sin(Double(i * 37 + layer * 91)), x = s.width * (Double(i) + wobble * 0.3) / Double(n)
-                    let h = s.height * (0.16 + depth * 0.05) * (1 + 0.35 * sin(Double(i * 53 + layer * 17))), w = h * 0.32
-                    for t in 0..<4 {
-                        let top = base - h + h * 0.2 * Double(t), half = w * (0.4 + 0.2 * Double(t))
-                        var path = Path(); path.move(to: CGPoint(x: x, y: top)); path.addLine(to: CGPoint(x: x - half, y: top + h * 0.42)); path.addLine(to: CGPoint(x: x + half, y: top + h * 0.42)); path.closeSubpath()
-                        g.fill(path, with: shade)
-                    }
-                }
-            }
-        }.ignoresSafeArea()
-    }
+/// The range out of focus, shown while the real one is being built.
+struct Backdrop: View {
+    var body: some View { Color.black.overlay { Image("Backdrop").resizable().scaledToFill() }.clipped().ignoresSafeArea() }
 }
 
 struct Panel<Content: View>: View {
@@ -101,21 +84,18 @@ struct BigButton: View {
 struct WelcomeView: View {
     @Environment(AppModel.self) private var model
     var body: some View {
-        Panel {
-            Text("Bow and Arrow").font(.system(size: 44, weight: .bold, design: .serif))
-            Text("Hold up two hands: one aims the bow, the other pulls the string. Stay in your chair and move as you like.").font(.title3)
-            VStack(alignment: .leading, spacing: 10) {
-                Label("Everything runs on this Mac", systemImage: "laptopcomputer")
-                Label("The camera image is never saved", systemImage: "internaldrive")
-                Label("Nothing is ever sent anywhere", systemImage: "wifi.slash")
-            }.foregroundStyle(.white.opacity(0.85))
-            Label("Left hand aims. Right hand: fist to draw, open to shoot", systemImage: "hand.raised").font(.headline)
-            HStack(spacing: 14) {
-                BigButton(title: "Play with the camera", action: model.requestCamera)
-                Button("Play with the trackpad") { model.usePointer() }.buttonStyle(.link)
-            }
-            Text("macOS will ask for your permission next.").font(.caption).foregroundStyle(.white.opacity(0.7))
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Bow and Arrow").font(.system(size: 46, weight: .bold, design: .serif)).lineLimit(1).minimumScaleFactor(0.7)
+            Text("Your hands are the controller. The left one aims. Close the right one to draw, and open it to shoot.").font(.title3).fixedSize(horizontal: false, vertical: true)
+            Button(action: model.requestCamera) {
+                Label("Play with your hands", systemImage: "hand.raised.fill").font(.title3.bold()).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14).background(Color.ember, in: .capsule)
+            }.buttonStyle(.plain).keyboardShortcut(.defaultAction)
+            Text("macOS may ask to use the camera. The image stays on this Mac and is never saved or sent.").font(.callout).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
+            Button("No camera? Use the trackpad or mouse") { model.usePointer() }.buttonStyle(.plain).font(.callout).underline().foregroundStyle(.white.opacity(0.85))
         }
+        .padding(32).frame(width: 400, alignment: .leading).background(.black.opacity(0.6), in: .rect(cornerRadius: 22))
+        // To the side, so the bow and the target stay in view.
+        .padding(.leading, 44).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
 struct MessageView: View {
@@ -143,7 +123,6 @@ struct RangeView: View {
     }
     var body: some View {
         let a = model.snapshot.archery
-        if let world = model.world { WorldView(world: world).ignoresSafeArea() }
         GeometryReader { geo in
             let c = Sight.screen(a.aim, geo.size)
             ZStack {
@@ -155,7 +134,7 @@ struct RangeView: View {
             Color.clear.contentShape(Rectangle())
                 .onContinuousHover { if case .active(let p) = $0 { point(p, geo.size) } }
                 .gesture(DragGesture(minimumDistance: 0).onChanged { point($0.location, geo.size); model.pointerPressed = true }.onEnded { _ in model.pointerPressed = false })
-                .allowsHitTesting(model.usesPointer)
+                .allowsHitTesting(model.usesPointer && !model.posing)
         }.ignoresSafeArea()     // The same area as the 3D picture, so the ring sits exactly on the aim.
         Group {
             if let guide = model.guide { GuideView(step: guide.step) } else {
