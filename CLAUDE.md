@@ -11,6 +11,13 @@ A 3D archery game for Mac, controlled by body movement through the camera.
 - Talk to the user in English.
 - Original design only: no characters, names or designs from existing games or films.
 
+## 3D models
+
+- Never use Blender.
+- Solid props (targets, stands, fences, signs, lanterns) are made with Claude's 3D Builds, then converted to USDZ.
+- The bow, the string and the arrows are in-game visuals built in RealityKit code, not in 3D Builds.
+- The hands are super detailed: one smooth skinned mesh with a full finger skeleton, built in code.
+
 ## Commits
 
 - Never put personal details in commit messages, code or files.
