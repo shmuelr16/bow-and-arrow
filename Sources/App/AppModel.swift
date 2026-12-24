@@ -25,6 +25,9 @@ import Observation
     var newBest = false
     var records = Records()
     var landedAt = 0.0
+    /// The steps of the first shot. Nil once the player knows them.
+    var guide: Guide?
+    var showsSettings = false
 
     @ObservationIgnored let engine = TrackingEngine()
     @ObservationIgnored private(set) var camera: CameraSource!
@@ -42,6 +45,7 @@ import Observation
         if ProcessInfo.processInfo.environment["BOW_STUDIO"] != nil { return }
         #endif
         if let d = UserDefaults.standard.data(forKey: "records"), let r = try? JSONDecoder().decode(Records.self, from: d) { records = r }
+        loadSettings()
         camera = CameraSource(queue: engine.queue) { [engine] in engine.process($0, time: $1) }
         engine.warmUp()
         watchSpaceBar()
@@ -55,6 +59,7 @@ import Observation
             cameraRunning = still != nil
             phase = Phase(rawValue: env["BOW_SCREEN"] ?? "") ?? .range
             cameraExpanded = env["BOW_EXPANDED"] != nil
+            showsSettings = env["BOW_SETTINGS"] != nil
             return
         }
         if let screen = env["BOW_SCREEN"].flatMap(Phase.init) { phase = screen; return }
@@ -78,8 +83,29 @@ import Observation
     func openCameraSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
     }
-    var soundOn = true { didSet { MainActor.assumeIsolated { world?.soundOn = soundOn } } }
-    var aimHelp = true { didSet { engine.set(aimHelp: aimHelp) } }
+    var soundOn = true { didSet { save(soundOn, "sound"); if !loading { MainActor.assumeIsolated { world?.soundOn = soundOn } } } }
+    var aimHelp = true { didSet { save(aimHelp, "aimHelp"); engine.set(aimHelp: aimHelp) } }
+
+    // MARK: Settings
+
+    @ObservationIgnored private var loading = false
+    private func save(_ on: Bool, _ key: String) { if !loading { UserDefaults.standard.set(on, forKey: key) } }
+    /// Brings back the choices from last time.
+    private func loadSettings() {
+        loading = true; defer { loading = false }
+        let d = UserDefaults.standard; d.register(defaults: ["sound": true, "aimHelp": true])
+        soundOn = d.bool(forKey: "sound"); aimHelp = d.bool(forKey: "aimHelp"); swapped = d.bool(forKey: "swapped")
+        if !d.bool(forKey: "knowsHow") { guide = Guide() }
+    }
+    func startGuide() { showsSettings = false; guide = Guide(); play(.practice) }
+    func endGuide() { guide = nil; UserDefaults.standard.set(true, forKey: "knowsHow") }
+    private func follow(_ a: ArcheryOutput) {
+        guard var g = guide, g.step != .done else { return }
+        g.update(a, time: CACurrentMediaTime())
+        guard g != guide else { return }
+        guide = g
+        if g.step == .done { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in if self?.guide?.step == .done { self?.endGuide() } } }
+    }
 
     /// The space bar draws while held and shoots when let go, next to the hands or the trackpad.
     private func watchSpaceBar() {
@@ -103,12 +129,11 @@ import Observation
     /// Makes the place where the hand is now the middle of the aim.
     func recenter() { engine.restart(swapped: swapped) }
     /// For left-handed players: the right hand holds the bow.
-    var swapped = false { didSet { recenter() } }
-
+    var swapped = false { didSet { save(swapped, "swapped"); recenter() } }
 
     @ObservationIgnored @MainActor private(set) lazy var world: World? = {
         guard let w = try? World() else { return nil }
-        w.view.fullSpeed = usesPointer
+        w.view.fullSpeed = usesPointer; w.soundOn = soundOn
         w.input = { [weak self] in guard let self else { return (ArcheryOutput(state: .paused), .zero) }; return (snapshot.archery, snapshot.archery.aim) }
         w.hands = { [weak self] in guard let self, !usesPointer else { return (nil, nil) }; return (snapshot.bowMotion, snapshot.stringMotion) }
         w.onLand = { [weak self] in self?.lastScore = $0; self?.popped = false; self?.landedAt = CACurrentMediaTime() }
@@ -139,7 +164,9 @@ import Observation
         count(s.archery)
     }
     private func count(_ a: ArcheryOutput) {
-        guard phase == .range, let p = a.shotPower else { return }
+        guard phase == .range else { return }
+        follow(a)
+        guard let p = a.shotPower else { return }
         shots += 1; lastPower = p
         MainActor.assumeIsolated { world?.shoot(power: p, aim: a.aim, target: usesPointer ? nil : a.target) }
     }

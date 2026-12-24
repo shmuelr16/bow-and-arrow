@@ -4,7 +4,7 @@ A 3D archery game for Mac that you control with your body, through the computer'
 
 ## How to play
 
-Sit at your Mac and raise both hands.
+Sit at your Mac and raise both hands. The first time, a short guide on the screen leads you through one shot. To see it again, choose **Settings**, then **Show me how to play**.
 
 - Your left hand aims, open or closed. The ring is always on a target. With several targets, move your hand toward the one you want. **Aim help** turns this off, for a real challenge.
 - Make a fist with your right hand to draw. The power fills by itself.
@@ -12,6 +12,8 @@ Sit at your Mac and raise both hands.
 - Or hold the space bar to draw and let go to shoot, while your hand aims.
 - **Swap hands** changes which hand does what. If only one hand is in view for three seconds, it does both jobs.
 - The hands don't need to stay still or stay in view. The game waits for a hand that disappears, and never shoots because of it.
+
+**Settings** holds the sound, aim help, hand swap and trackpad choices. The game remembers the first three.
 
 ## Game modes
 
@@ -33,7 +35,7 @@ The target, its stand, the fences, the signpost and the lanterns were designed i
 
 ## Detection view
 
-A camera window in the corner shows what the computer sees: the live mirrored image, a green box around the body, a small box around each hand, skeleton lines, a dot on every joint, and a scan line. One button expands it to full screen and one hides it.
+A camera window in the bottom left corner shows what the computer sees: the live mirrored image, a green box around the body, a small box around each hand, skeleton lines, a dot on every joint, and a scan line. One button expands it to full screen and one hides it.
 
 The label under the image shows:
 
@@ -61,4 +63,4 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and Reality
 
 - [x] Stage 1: camera, detection view, and aim, draw and release detection
 - [x] Stage 2: detailed hands, the bow, and shooting at one target
-- [ ] Stage 3: game modes, moving targets, wind, the follow camera and the crafted props and the forest are done, and the hands copy the player's own; polish is next
+- [x] Stage 3: game modes, moving targets, wind, the follow camera, the crafted props, the forest, hands that copy the player's own, and a guide for the first shot

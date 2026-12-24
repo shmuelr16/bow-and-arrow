@@ -51,19 +51,20 @@ struct RootView: View {
             if showsCamera {
                 if model.cameraHidden {
                     Button { model.cameraHidden = false } label: { Label("Show camera", systemImage: "eye").padding(.horizontal, 12).padding(.vertical, 7).background(.black.opacity(0.5), in: .capsule) }
-                        .buttonStyle(.plain).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                        .buttonStyle(.plain).padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 } else if model.cameraExpanded {
                     ZStack { Color.black; CameraWindow() }.ignoresSafeArea()
                 } else {
-                    CameraWindow().frame(width: 360).padding(20)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    // On the left, where it covers neither hand.
+                    CameraWindow().frame(width: 300).padding(20)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                 }
             }
         }
     }
 }
 
-/// A quiet sunset with pine silhouettes. The real 3D forest replaces it in stage 3.
+/// A quiet sunset with pine silhouettes, behind the first screen and the messages.
 struct DuskBackground: View {
     var body: some View {
         Canvas { g, s in
@@ -156,22 +157,20 @@ struct RangeView: View {
                 .gesture(DragGesture(minimumDistance: 0).onChanged { point($0.location, geo.size); model.pointerPressed = true }.onEnded { _ in model.pointerPressed = false })
                 .allowsHitTesting(model.usesPointer)
         }.ignoresSafeArea()     // The same area as the 3D picture, so the ring sits exactly on the aim.
-        Text(hint(a)).font(.title2.bold()).padding(.horizontal, 22).padding(.vertical, 12).background(.black.opacity(0.5), in: .capsule)
-            .padding(.top, 34).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
+        Group {
+            if let guide = model.guide { GuideView(step: guide.step) } else {
+                Text(hint(a)).font(.title2.bold()).padding(.horizontal, 22).padding(.vertical, 12).background(.black.opacity(0.5), in: .capsule).allowsHitTesting(false)
+            }
+        }.padding(.top, 34).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         VStack(alignment: .leading, spacing: 6) {
             Text(a.state.label).font(.system(size: 30, weight: .heavy, design: .monospaced)).foregroundStyle(a.state.color)
             Text("Power \(Int(a.draw * 100))%").font(.title3.monospacedDigit())
             if model.snapshot.tooDark { Label("It's dark. More light helps the camera a lot.", systemImage: "lightbulb").foregroundStyle(Color.ember) }
             HStack {
-                if model.usesPointer { Button("Use the camera") { model.requestCamera() } } else {
-                    Button("Recenter aim") { model.recenter() }; Button("Swap hands") { model.swapped.toggle() }; Button("Use the trackpad") { model.usePointer() }
-                }
+                if !model.usesPointer { Button("Recenter aim") { model.recenter() } }
+                Button { model.showsSettings.toggle() } label: { Label("Settings", systemImage: model.showsSettings ? "chevron.up" : "gearshape") }
             }.padding(.top, 6)
-            HStack {
-                if !model.usesPointer { Button(model.aimHelp ? "Aim help: on" : "Aim help: off") { model.aimHelp.toggle() } }
-                Button(model.soundOn ? "Sound: on" : "Sound: off") { model.soundOn.toggle() }
-            }
-            Text("Space bar: hold to draw, let go to shoot").font(.callout).foregroundStyle(.white.opacity(0.75))
+            if model.showsSettings { SettingsView() }
         }
         .padding(18).background(.black.opacity(0.45), in: .rect(cornerRadius: 16)).padding(28).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -182,5 +181,47 @@ struct RangeView: View {
                 Text(!model.snapshot.visionReady ? "On Intel Macs this takes about 15 seconds each time the game opens." : "Raise your hands so the camera can see them. You can stay seated.")
             }
         }
+    }
+}
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+    private func name(_ s: String) -> some View { Text(s).frame(maxWidth: .infinity, alignment: .leading) }
+    var body: some View {
+        @Bindable var model = model
+        VStack(alignment: .leading, spacing: 9) {
+            Toggle(isOn: $model.soundOn) { name("Sound") }
+            if !model.usesPointer {
+                Toggle(isOn: $model.aimHelp) { name("Aim help") }
+                Toggle(isOn: $model.swapped) { name("Swap hands") }
+            }
+            Button(model.usesPointer ? "Use the camera" : "Use the trackpad") { if model.usesPointer { model.requestCamera() } else { model.usePointer() } }
+            Button("Show me how to play") { model.startGuide() }
+        }.toggleStyle(.switch).frame(width: 200, alignment: .leading).padding(.top, 8)
+    }
+}
+
+/// Teaches the first shot while the player makes it.
+struct GuideView: View {
+    @Environment(AppModel.self) private var model
+    let step: Guide.Step
+    private var steps: [(icon: String, text: String)] {
+        if model.usesPointer { return [("cursorarrow", "Point at a target"), ("hand.point.down", "Press and hold"), ("arrow.up.right", "Let go")] }
+        return [("hand.raised", "Raise two open hands"), ("arrow.down.right.and.arrow.up.left", "Close your \(model.swapped ? "left" : "right") hand to a fist"), ("hand.raised.fingers.spread", "Open it to shoot")]
+    }
+    var body: some View {
+        VStack(spacing: 12) {
+            if step == .done { Label("Great shot!", systemImage: "checkmark.circle.fill").font(.title2.bold()).foregroundStyle(.green) } else {
+                let now = steps[step.rawValue]
+                Image(systemName: now.icon).font(.system(size: 34)).frame(height: 40).foregroundStyle(Color.ember)
+                Text(now.text).font(.title2.bold()).multilineTextAlignment(.center).frame(width: 250)
+                if step == .draw { Text("Or hold the space bar").foregroundStyle(.white.opacity(0.75)) }
+                HStack(spacing: 8) { ForEach(0..<3, id: \.self) { i in Capsule().fill(i < step.rawValue ? Color.green : i == step.rawValue ? Color.ember : .white.opacity(0.3)).frame(width: 34, height: 5) } }
+                    .accessibilityElement().accessibilityLabel("Step \(step.rawValue + 1) of 3")
+                Button("Skip") { model.endGuide() }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.75))
+            }
+        }
+        .padding(.horizontal, 22).padding(.vertical, 14).background(.black.opacity(0.6), in: .rect(cornerRadius: 18))
+        .animation(.easeOut(duration: 0.25), value: step)
     }
 }
