@@ -126,10 +126,9 @@ struct CameraWindow: View {
             .buttonStyle(.plain).foregroundStyle(.white).help(help).accessibilityLabel(help)
     }
     private func status(_ s: TrackingSnapshot) -> some View {
-        let calibrating = model.phase == .calibrating
-        return HStack(spacing: 8) {
-            Text(!s.visionReady ? "PREPARING" : calibrating ? "CALIBRATING" : s.archery.state.label).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 2)
-                .background(calibrating ? .cyan : s.archery.state.color, in: .rect(cornerRadius: 4))
+        HStack(spacing: 8) {
+            Text(!s.visionReady ? "PREPARING" : s.archery.state.label).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 2)
+                .background(s.archery.state.color, in: .rect(cornerRadius: 4))
             Text(s.body.map { "BODY \(Int($0.confidence * 100))%" } ?? "HANDS \(s.hands.count)/2").foregroundStyle(s.body == nil && s.hands.isEmpty ? .gray : .detect)
             Spacer(minLength: 0)
             Text("\(Int(s.cameraFPS.rounded())) FPS").foregroundStyle(.white)

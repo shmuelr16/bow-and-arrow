@@ -31,7 +31,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    private var showsCamera: Bool { model.phase == .range || model.phase == .calibrating }
+    private var showsCamera: Bool { model.phase == .range }
 
     var body: some View {
         ZStack {
@@ -44,7 +44,6 @@ struct RootView: View {
             case .noCamera: MessageView(icon: "web.camera", title: "No camera found",
                 text: "Connect a camera, or close any other app that is using it, and try again.", button: "Try again", action: model.requestCamera)
             case .handedness: HandednessView()
-            case .calibrating: CalibrationView()
             case .range: RangeView()
             }
             if showsCamera {
@@ -54,7 +53,7 @@ struct RootView: View {
                 } else if model.cameraExpanded {
                     ZStack { Color.black; CameraWindow() }.ignoresSafeArea()
                 } else {
-                    CameraWindow().frame(width: model.phase == .calibrating ? 460 : 360).padding(20)
+                    CameraWindow().frame(width: 360).padding(20)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 }
             }
@@ -125,33 +124,10 @@ struct HandednessView: View {
             Text("Which hand pulls the string?").font(.title.bold())
             Text("Your other hand holds the bow.").foregroundStyle(.white.opacity(0.8))
             HStack(spacing: 16) {
-                BigButton(title: "Left hand") { model.beginCalibration(rightHanded: false) }
-                BigButton(title: "Right hand") { model.beginCalibration(rightHanded: true) }
+                BigButton(title: "Left hand") { model.play(rightHanded: false) }
+                BigButton(title: "Right hand") { model.play(rightHanded: true) }
             }
         }
-    }
-}
-
-struct CalibrationView: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        let step = model.snapshot.calibrationStep ?? .showHands
-        let bow = model.isRightHanded ? "left" : "right", string = model.isRightHanded ? "right" : "left"
-        let text: (String, String) = switch step {
-        case .showHands: ("Show both hands", "Stay in your chair and lean back a little. Raise both hands to chest height, apart, so the camera sees them.")
-        case .handsClose: ("Bring your hands close", "Reach your \(bow) hand forward, off to the side of the camera. Bring your \(string) hand near it, leaving a small gap so both can be seen.")
-        case .fullDraw, .done: ("Pull the string", "Keep your \(bow) hand there. Close your \(string) hand and pull it back toward your cheek.")
-        }
-        VStack(alignment: .leading, spacing: 16) {
-            Text("STEP \(min(step.rawValue + 1, 3)) OF 3").font(.caption.bold()).foregroundStyle(Color.ember)
-            Text(text.0).font(.system(size: 34, weight: .bold, design: .serif))
-            Text(text.1).font(.title3)
-            ProgressView(value: model.snapshot.calibrationProgress).tint(.detect)
-            Text(!model.snapshot.visionReady ? "Preparing detection. On Intel Macs this takes about 30 seconds…" : model.snapshot.hands.count < 2 ? "I see \(model.snapshot.hands.count) of 2 hands." : model.snapshot.calibrationProgress > 0 ? "Got it…" : "I see both hands. Move into the pose.").foregroundStyle(.white.opacity(0.75))
-            Button("Back") { model.phase = .handedness }.buttonStyle(.link)
-        }
-        .padding(30).frame(width: 440).background(.black.opacity(0.55), in: .rect(cornerRadius: 22))
-        .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 
@@ -161,7 +137,14 @@ struct RangeView: View {
     var body: some View {
         let a = model.snapshot.archery
         GeometryReader { geo in
-            let c = CGPoint(x: geo.size.width * (0.5 + a.aim.x * 0.42), y: geo.size.height * (0.45 + a.aim.y * 0.38))
+            let aim = AppModel.assisted(a.aim)
+            let c = CGPoint(x: geo.size.width * (0.5 + aim.x * 0.46), y: geo.size.height * (0.45 + aim.y * 0.42))
+            let r = geo.size.height * 0.42 * 0.3
+            ZStack {
+                ForEach(Array([Color.white, .black, .blue, .red, .yellow].enumerated()), id: \.offset) { i, color in
+                    Circle().fill(color.opacity(0.85)).frame(width: r * 2 * (1 - Double(i) * 0.2), height: r * 2 * (1 - Double(i) * 0.2))
+                }
+            }.position(x: geo.size.width * 0.5, y: geo.size.height * 0.45)
             ZStack {
                 Circle().trim(from: 0, to: a.draw).stroke(Color.ember, style: .init(lineWidth: 6, lineCap: .round)).rotationEffect(.degrees(-90)).frame(width: 78, height: 78)
                 Circle().stroke(.white.opacity(0.85), lineWidth: 2).frame(width: 60 - 34 * a.draw, height: 60 - 34 * a.draw)
@@ -172,8 +155,9 @@ struct RangeView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(a.state.label).font(.system(size: 30, weight: .heavy, design: .monospaced)).foregroundStyle(a.state.color)
             Text("Power \(Int(a.draw * 100))%").font(.title3.monospacedDigit())
-            Text(model.lastPower.map { "Shots \(model.shots), last at \(Int($0 * 100))%" } ?? "No shots yet").foregroundStyle(.white.opacity(0.75))
-            Button("Calibrate again") { model.recalibrate() }.padding(.top, 6)
+            Text(model.lastPower.map { "Shots \(model.shots), last: \(model.lastScore ?? 0) points, power \(Int($0 * 100))%" } ?? "No shots yet").foregroundStyle(.white.opacity(0.75))
+            if model.snapshot.tooDark { Label("It's dark. More light helps the camera a lot.", systemImage: "lightbulb").foregroundStyle(Color.ember) }
+            HStack { Button("Recenter aim") { model.recenter() }; Button("Change hand") { model.changeHand() } }.padding(.top, 6)
         }
         .padding(18).background(.black.opacity(0.45), in: .rect(cornerRadius: 16)).padding(28).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

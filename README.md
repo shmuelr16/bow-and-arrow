@@ -8,7 +8,7 @@ A 3D archery game for Mac that you control with your body, through the computer'
 - Pull the other hand back to your cheek: the string tightens and the power goes up.
 - Release (open your fingers, or pull back sharply): the arrow flies.
 
-You can play sitting at a laptop: the camera only needs to see both hands.
+You can play sitting at a laptop: the camera only needs to see your hands. There is nothing to calibrate and no need to hold still: swaying is taken out of the aim, the draw keeps its power, and a hand that disappears for a moment doesn't spoil the shot.
 
 ## Detection view
 
@@ -33,11 +33,11 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, with Realit
 ## Known limits
 
 - On Macs without a Neural Engine (Intel), Vision takes about 30 seconds to load each time the game opens, then finds joints about 6 times a second.
-- Distances are measured during calibration. If you move much closer or further away, calibrate again.
+- Poor light makes hand detection much worse. The game says when the picture is too dark.
 - The app is signed for local use, not notarized for sharing.
 
 ## Status
 
-- [x] Stage 1: camera, detection view, calibration, and aim, draw and release detection
+- [x] Stage 1: camera, detection view, and aim, draw and release detection
 - [ ] Stage 2: detailed hands, the bow, and shooting at one target
 - [ ] Stage 3: the forest, game modes, sounds and polish

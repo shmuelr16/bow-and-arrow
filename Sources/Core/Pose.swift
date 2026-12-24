@@ -90,6 +90,20 @@ extension Pose where Joint == HandJoint {
     }
 }
 
+extension Pose where Joint == HandJoint {
+    /// The middle of the palm. Averaging five joints is much steadier than the wrist alone.
+    var palm: CGPoint? {
+        let p = [HandJoint.wrist, .indexMCP, .middleMCP, .ringMCP, .littleMCP].compactMap { joints[$0] }.filter { $0.confidence >= 0.2 }
+        guard p.count >= 2 else { return nil }
+        return CGPoint(x: p.reduce(0) { $0 + $1.position.x } / Double(p.count), y: p.reduce(0) { $0 + $1.position.y } / Double(p.count))
+    }
+    /// Wrist to middle knuckle, in units of frame height.
+    func size(aspect: CGFloat) -> Double? {
+        guard let w = point(.wrist), let m = point(.middleMCP) else { return nil }
+        return Double(w.distance(to: m, aspect: aspect))
+    }
+}
+
 /// Decides which detected hand is which. Works without a body, for players sitting close to the camera.
 /// Best evidence first: the body's wrist, where that hand was a moment ago, then Vision's left/right guess.
 func assignHands(_ hands: [(pose: HandPose, guess: Side?)], body: BodyPose?, previous: [Side: HandPose] = [:], aspect: CGFloat) -> [Side: HandPose] {

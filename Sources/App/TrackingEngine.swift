@@ -10,9 +10,8 @@ struct TrackingSnapshot {
     var cameraFPS = 0.0
     var visionFPS = 0.0
     var aspect: CGFloat = 16.0 / 9
-    var calibrationStep: CalibrationStep?
-    var calibrationProgress = 0.0
-    var finishedCalibration: Calibration?
+    /// The picture is too dark for reliable detection.
+    var tooDark = false
     /// False until Vision has answered once.
     var visionReady = false
 }
@@ -27,13 +26,12 @@ final class TrackingEngine {
     private var history = FrameHistory(), frameIndex = 0
     private var body: BodyPose?, hands: [Side: HandPose] = [:]
     private var bodyMisses = 0, lastBodyTime = 0.0, handMisses: [Side: Int] = [:]
-    private var lastHandTime = 0.0, wristSource: [Side: Bool] = [:]
+    private var lastHandTime = 0.0, palmOffset: [Side: CGPoint] = [:]
     private var fingers: FingerReading?
     private var bodyFilters: [BodyJoint: OneEuroFilter] = [:]
     private var handFilters: [Side: [HandJoint: OneEuroFilter]] = [:]
     private var frameTimes: [Double] = [], bodyTimes: [Double] = []
-    private var interpreter = ArcheryInterpreter(calibration: Calibration())
-    private var session: CalibrationSession?
+    private var interpreter = ArcheryInterpreter(), bowSide = Side.left, brightness: Float = 128
     #if DEBUG
     private var busy = 0.0
     #endif
@@ -52,8 +50,7 @@ final class TrackingEngine {
         }
     }
 
-    func use(_ calibration: Calibration) { queue.async { self.session = nil; self.interpreter.calibration = calibration } }
-    func startCalibration(isRightHanded: Bool) { queue.async { self.session = CalibrationSession(isRightHanded: isRightHanded) } }
+    func start(isRightHanded: Bool) { queue.async { self.bowSide = isRightHanded ? .left : .right; self.interpreter = ArcheryInterpreter() } }
 
     /// Called on `queue` for every camera frame.
     func process(_ pixels: CVPixelBuffer, time: Double) {
@@ -72,6 +69,8 @@ final class TrackingEngine {
                 hands = hands.mapValues { OpticalFlow.advance($0, from: last, to: image) }
             }
             history.append(image, index: index)
+            let small = image.levels.last!.pixels
+            brightness += 0.1 * (vDSP.mean(small) - brightness)
         }
         bodyDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(bodies: $0, index: index, time: time, aspect: aspect) }
         handDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(hands: $0, index: index, time: time, aspect: aspect) }
@@ -106,36 +105,35 @@ final class TrackingEngine {
         for side in Side.allCases {
             if let pose = assigned[side] { hands[side] = pose; handMisses[side] = 0 } else {
                 handMisses[side, default: 0] += 1
-                if handMisses[side]! >= 2 { hands[side] = nil; handFilters[side] = nil }
+                if handMisses[side]! >= 4 { hands[side] = nil; handFilters[side] = nil }
             }
         }
-        fingers = assigned[interpreter.calibration.stringSide]?.fingerReading(aspect: aspect)
+        fingers = assigned[bowSide.other]?.fingerReading(aspect: aspect)
     }
 
     private func publish(time: Double, aspect: CGFloat) {
         frameTimes.append(time); frameTimes.removeAll { time - $0 > 1 }
         var s = TrackingSnapshot(time: time, aspect: aspect)
-        // The hand model comes first: up close, the arms are often outside the picture.
-        var sourceChanged = false
-        func wrist(_ side: Side) -> CGPoint? {
-            let fromHand = hands[side]?.point(.wrist)
-            guard let p = fromHand ?? body?.point(.wrist(side)) else { return nil }
-            if let old = wristSource[side], old != (fromHand != nil) { sourceChanged = true }
-            wristSource[side] = fromHand != nil
-            return p
+        // The hand model comes first. When it loses a hand, the body model's wrist takes over, shifted to
+        // where the palm was, so the switch isn't seen as a movement.
+        func palm(_ side: Side) -> CGPoint? {
+            let wrist = body?.point(.wrist(side))
+            if let p = hands[side]?.palm {
+                if let w = wrist {
+                    let o = CGPoint(x: p.x - w.x, y: p.y - w.y), old = palmOffset[side] ?? o
+                    palmOffset[side] = CGPoint(x: old.x + 0.2 * (o.x - old.x), y: old.y + 0.2 * (o.y - old.y))
+                }
+                return p
+            }
+            guard let w = wrist, let o = palmOffset[side] else { return wrist }
+            return CGPoint(x: w.x + o.x, y: w.y + o.y)
         }
-        let c = interpreter.calibration, bowHand = wrist(c.bowSide), stringHand = wrist(c.stringSide)
-        let bothHandsSeen = Side.allCases.allSatisfy { hands[$0] != nil && handMisses[$0] == 0 }
-        if var active = session {
-            let bowSide = active.result.bowSide
-            active.update(time: time, bowHand: wrist(bowSide), stringHand: wrist(bowSide.other), aspect: aspect)
-            s.calibrationStep = active.step; s.calibrationProgress = active.progress
-            if active.step == .done { s.finishedCalibration = active.result; interpreter.calibration = active.result; session = nil } else { session = active }
-        } else {
-            s.archery = interpreter.update(.init(time: time, bowHand: bowHand, stringHand: stringHand,
-                                                 fingers: fingers, bodyVisible: bothHandsSeen || (body != nil && bodyMisses == 0),
-                                                 aspect: aspect, sourceChanged: sourceChanged))
-        }
+        let handSeen = Side.allCases.contains { hands[$0] != nil && handMisses[$0, default: 0] < 2 }
+        let sizes = hands.values.compactMap { $0.size(aspect: aspect) }
+        s.archery = interpreter.update(.init(time: time, bowHand: palm(bowSide), stringHand: palm(bowSide.other), handSize: sizes.max(),
+                                             torso: body?.point(.neck), fingers: fingers,
+                                             playerVisible: handSeen || (body != nil && bodyMisses == 0), aspect: aspect))
+        s.tooDark = brightness < 45
         fingers = nil
         s.body = body
         if let joints = body?.joints {
