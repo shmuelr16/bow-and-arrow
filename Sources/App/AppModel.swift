@@ -1,15 +1,21 @@
 import AppKit
 import AVFoundation
+import QuartzCore
 import Observation
 
 @Observable final class AppModel {
-    enum Phase: String { case welcome, denied, noCamera, handedness, range }
+    enum Phase: String { case welcome, denied, noCamera, range }
     var phase = Phase.welcome
     var snapshot = TrackingSnapshot()
     var cameraRunning = false
     var cameraExpanded = false
     var cameraHidden = false
-    var isRightHanded = true
+    /// Trackpad or mouse instead of the camera.
+    var usesPointer = false
+    var pointer = CGPoint.zero
+    var pointerPressed = false
+    /// The numbers under the camera image. Refreshed twice a second so they can be read.
+    var status = (hand: Float?.none, fps: 0.0, vision: 0.0, ready: false)
     var shots = 0
     var lastPower: Double?
     var lastScore: Int?
@@ -18,7 +24,9 @@ import Observation
     @ObservationIgnored private(set) var camera: CameraSource!
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var enteredFullScreen = false
-    @ObservationIgnored private static let key = "rightHanded"
+    @ObservationIgnored private var statusTime = 0.0
+    @ObservationIgnored private var pointerArchery = PointerArchery()
+    @ObservationIgnored private var pointerTimer: Timer?
     #if DEBUG
     @ObservationIgnored private(set) var still: StillImageSource?
     #endif
@@ -29,7 +37,6 @@ import Observation
         // Without this, macOS slows the game to one frame a second when its window is covered.
         activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Following the player")
         engine.onSnapshot = { [weak self] in self?.receive($0) }
-        isRightHanded = UserDefaults.standard.object(forKey: Self.key) as? Bool ?? true
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         if let path = env["BOW_TEST_IMAGE"] {
@@ -53,31 +60,38 @@ import Observation
         camera.start { [self] error in
             guard error == nil else { phase = .noCamera; return }
             cameraRunning = true
-            if UserDefaults.standard.object(forKey: Self.key) != nil { play(rightHanded: isRightHanded) } else { phase = .handedness }
+            usesPointer = false; pointerTimer?.invalidate(); engine.restart(); phase = .range
         }
     }
     func openCameraSettings() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
     }
-    func play(rightHanded: Bool) {
-        isRightHanded = rightHanded; UserDefaults.standard.set(rightHanded, forKey: Self.key)
-        engine.start(isRightHanded: rightHanded)
-        shots = 0; lastPower = nil; lastScore = nil; phase = .range
+    func usePointer() {
+        setExpanded(false); usesPointer = true; phase = .range
+        pointerTimer?.invalidate()
+        pointerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            guard let self else { return }
+            snapshot.archery = pointerArchery.update(time: CACurrentMediaTime(), aim: pointer, pressed: pointerPressed)
+            count(snapshot.archery)
+        }
     }
-    /// Makes the place where the bow hand is now the middle of the aim.
-    func recenter() { engine.start(isRightHanded: isRightHanded) }
-    func changeHand() { setExpanded(false); phase = .handedness }
+    /// Makes the place where the hand is now the middle of the aim.
+    func recenter() { engine.restart() }
 
     /// A stand-in target in the middle of the screen, until the 3D one exists.
-    static func assisted(_ aim: CGPoint) -> CGPoint { AimAssist.apply(aim, target: .zero, radius: 0.35) }
+    func assisted(_ aim: CGPoint) -> CGPoint { usesPointer ? aim : AimAssist.apply(aim, target: .zero, radius: 0.45) }
 
     private func receive(_ s: TrackingSnapshot) {
+        guard !usesPointer else { return }
         snapshot = s
-        if phase == .range, let p = s.archery.shotPower {
-            shots += 1; lastPower = p
-            let aim = Self.assisted(s.archery.aim), miss = hypot(aim.x * 1.6, aim.y) / 0.3
-            lastScore = miss < 1 ? 10 - Int(miss * 10) : 0
-        }
+        if s.time - statusTime > 0.5 { statusTime = s.time; status = (s.handConfidence, s.cameraFPS, s.visionFPS, s.visionReady) }
+        count(s.archery)
+    }
+    private func count(_ a: ArcheryOutput) {
+        guard phase == .range, let p = a.shotPower else { return }
+        shots += 1; lastPower = p
+        let aim = assisted(a.aim), miss = hypot(aim.x * 1.6, aim.y) / 0.3
+        lastScore = miss < 1 ? 10 - Int(miss * 10) : 0
     }
 
     /// Expanding fills the whole screen; shrinking puts the window back as it was.

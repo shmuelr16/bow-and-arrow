@@ -12,6 +12,8 @@ struct TrackingSnapshot {
     var aspect: CGFloat = 16.0 / 9
     /// The picture is too dark for reliable detection.
     var tooDark = false
+    /// Mean of Vision's joint values for the playing hand.
+    var handConfidence: Float?
     /// False until Vision has answered once.
     var visionReady = false
 }
@@ -26,12 +28,12 @@ final class TrackingEngine {
     private var history = FrameHistory(), frameIndex = 0
     private var body: BodyPose?, hands: [Side: HandPose] = [:]
     private var bodyMisses = 0, lastBodyTime = 0.0, handMisses: [Side: Int] = [:]
-    private var lastHandTime = 0.0, palmOffset: [Side: CGPoint] = [:]
+    private var lastHandTime = 0.0
     private var fingers: FingerReading?
     private var bodyFilters: [BodyJoint: OneEuroFilter] = [:]
     private var handFilters: [Side: [HandJoint: OneEuroFilter]] = [:]
-    private var frameTimes: [Double] = [], bodyTimes: [Double] = []
-    private var interpreter = ArcheryInterpreter(), bowSide = Side.left, brightness: Float = 128
+    private var frameTimes: [Double] = []
+    private var interpreter = ArcheryInterpreter(), playing: HandPose?, playingMisses = 0, handTimes: [Double] = [], bodyAskedAt = 0.0, brightness: Float = 128
     #if DEBUG
     private var busy = 0.0
     #endif
@@ -50,7 +52,7 @@ final class TrackingEngine {
         }
     }
 
-    func start(isRightHanded: Bool) { queue.async { self.bowSide = isRightHanded ? .left : .right; self.interpreter = ArcheryInterpreter() } }
+    func restart() { queue.async { self.interpreter = ArcheryInterpreter() } }
 
     /// Called on `queue` for every camera frame.
     func process(_ pixels: CVPixelBuffer, time: Double) {
@@ -58,7 +60,7 @@ final class TrackingEngine {
         let begun = CACurrentMediaTime()
         defer {
             busy += CACurrentMediaTime() - begun
-            if frameIndex % 60 == 0 { NSLog("STATS camera %.1f fps, vision %.1f/s, tracking %.1f ms per frame", Self.rate(frameTimes), Self.rate(bodyTimes), busy / 60 * 1000); busy = 0 }
+            if frameIndex % 60 == 0 { NSLog("STATS camera %.1f fps, vision %.1f/s, tracking %.1f ms per frame", Self.rate(frameTimes), Self.rate(handTimes), busy / 60 * 1000); busy = 0 }
         }
         #endif
         frameIndex += 1
@@ -66,21 +68,25 @@ final class TrackingEngine {
         if let image = Self.luma(pixels) {
             if let last = history.latest {
                 body = body.map { OpticalFlow.advance($0, from: last, to: image) }
+                playing = playing.map { OpticalFlow.advance($0, from: last, to: image) }
                 hands = hands.mapValues { OpticalFlow.advance($0, from: last, to: image) }
             }
             history.append(image, index: index)
             let small = image.levels.last!.pixels
             brightness += 0.1 * (vDSP.mean(small) - brightness)
         }
-        bodyDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(bodies: $0, index: index, time: time, aspect: aspect) }
+        // The body only steadies the aim, so it runs less often and leaves the time to the hands.
+        if time - bodyAskedAt > 0.3 {
+            bodyAskedAt = time
+            bodyDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(bodies: $0, index: index, time: time, aspect: aspect) }
+        }
         handDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(hands: $0, index: index, time: time, aspect: aspect) }
         if time - lastBodyTime > 1.2 { body = nil }
-        if time - lastHandTime > 1.2 { hands = [:] }
+        if time - lastHandTime > 1.2 { hands = [:]; playing = nil }
         publish(time: time, aspect: aspect)
     }
 
     private func received(bodies: [BodyPose], index: Int, time: Double, aspect: CGFloat) {
-        bodyTimes.append(time); bodyTimes.removeAll { time - $0 > 2 }
         // With several people in view, follow the largest, and prefer whoever was followed before.
         let center = body?.bounds(padding: 0).map { CGPoint(x: $0.midX, y: $0.midY) }
         func score(_ b: CGRect) -> CGFloat {
@@ -100,6 +106,7 @@ final class TrackingEngine {
 
     private func received(hands found: [(pose: HandPose, guess: Side?)], index: Int, time: Double, aspect: CGFloat) {
         lastHandTime = time
+        handTimes.append(time); handTimes.removeAll { time - $0 > 2 }
         let current = found.map { (pose: history.catchUp($0.pose, from: index), guess: $0.guess) }
         let assigned = assignHands(current, body: body, previous: hands, aspect: aspect)
         for side in Side.allCases {
@@ -108,31 +115,23 @@ final class TrackingEngine {
                 if handMisses[side]! >= 4 { hands[side] = nil; handFilters[side] = nil }
             }
         }
-        fingers = assigned[bowSide.other]?.fingerReading(aspect: aspect)
+        // Stay with the same hand by its place in the picture; left or right doesn't matter.
+        let choice: HandPose?
+        if let old = playing?.palm {
+            choice = current.compactMap { h in h.pose.palm.map { (h.pose, $0.distance(to: old, aspect: aspect)) } }
+                .filter { $0.1 < 0.35 }.min { $0.1 < $1.1 }?.0
+        } else { choice = current.map(\.pose).max { ($0.size(aspect: aspect) ?? 0) < ($1.size(aspect: aspect) ?? 0) } }
+        if let choice { playing = choice; playingMisses = 0; fingers = choice.fingerReading(aspect: aspect) } else {
+            playingMisses += 1
+            if playingMisses >= 6 { playing = nil }     // Optical flow carries it until then.
+        }
     }
 
     private func publish(time: Double, aspect: CGFloat) {
         frameTimes.append(time); frameTimes.removeAll { time - $0 > 1 }
         var s = TrackingSnapshot(time: time, aspect: aspect)
-        // The hand model comes first. When it loses a hand, the body model's wrist takes over, shifted to
-        // where the palm was, so the switch isn't seen as a movement.
-        func palm(_ side: Side) -> CGPoint? {
-            let wrist = body?.point(.wrist(side))
-            if let p = hands[side]?.palm {
-                if let w = wrist {
-                    let o = CGPoint(x: p.x - w.x, y: p.y - w.y), old = palmOffset[side] ?? o
-                    palmOffset[side] = CGPoint(x: old.x + 0.2 * (o.x - old.x), y: old.y + 0.2 * (o.y - old.y))
-                }
-                return p
-            }
-            guard let w = wrist, let o = palmOffset[side] else { return wrist }
-            return CGPoint(x: w.x + o.x, y: w.y + o.y)
-        }
-        let handSeen = Side.allCases.contains { hands[$0] != nil && handMisses[$0, default: 0] < 2 }
-        let sizes = hands.values.compactMap { $0.size(aspect: aspect) }
-        s.archery = interpreter.update(.init(time: time, bowHand: palm(bowSide), stringHand: palm(bowSide.other), handSize: sizes.max(),
-                                             torso: body?.point(.neck), fingers: fingers,
-                                             playerVisible: handSeen || (body != nil && bodyMisses == 0), aspect: aspect))
+        s.archery = interpreter.update(.init(time: time, hand: playing?.palm, torso: body?.point(.neck), fingers: fingers, aspect: aspect))
+        s.handConfidence = playing?.confidence
         s.tooDark = brightness < 45
         fingers = nil
         s.body = body
@@ -144,7 +143,7 @@ final class TrackingEngine {
             s.hands[side]!.joints[j]!.position = handFilters[side, default: [:]][j, default: OneEuroFilter(minCutoff: 3, beta: 25)].filter(p.position, at: time)
         } }
         s.visionReady = bodyReady && handsReady
-        s.cameraFPS = Self.rate(frameTimes); s.visionFPS = Self.rate(bodyTimes)
+        s.cameraFPS = Self.rate(frameTimes); s.visionFPS = Self.rate(handTimes)
         DispatchQueue.main.async { self.onSnapshot?(s) }
     }
 

@@ -6,7 +6,7 @@ extension Color {
     static let ember = Color(red: 1, green: 0.62, blue: 0.3)
 }
 extension ShotState {
-    var label: String { rawValue.uppercased() }
+    var label: String { self == .searching ? "LOOKING" : rawValue.uppercased() }
     var color: Color {
         switch self { case .searching, .paused: .gray; case .aiming: .detect; case .drawing: .ember; case .released: .red }
     }
@@ -32,7 +32,6 @@ struct CameraPreview: NSViewRepresentable {
 
 struct DetectionOverlay: View {
     let snapshot: TrackingSnapshot
-    let bowSide: Side
 
     var body: some View {
         Canvas { g, size in
@@ -60,14 +59,12 @@ struct DetectionOverlay: View {
                     g.stroke(corners, with: .color(.detect), style: .init(lineWidth: 3 * unit, lineCap: .square))
                 }
             }
-            for (side, hand) in snapshot.hands {
-                let color: Color = side == bowSide ? .cyan : .ember
+            for hand in snapshot.hands.values {
+                let color = Color.cyan
                 skeleton(hand, HandJoint.bones, line: 0.8 * unit, dot: 1.1 * unit, color: color)
                 guard let b = hand.bounds(padding: 0.02) else { continue }
                 let r = CGRect(x: b.minX * size.width, y: b.minY * size.height, width: b.width * size.width, height: b.height * size.height)
                 g.stroke(Path(roundedRect: r, cornerRadius: 2 * unit), with: .color(color), lineWidth: 1.2 * unit)
-                let text = Text("\(side == bowSide ? "BOW" : "STRING") \(Int(hand.confidence * 100))%").font(.system(size: 7 * unit, weight: .bold, design: .monospaced)).foregroundStyle(color)
-                g.draw(text, at: CGPoint(x: r.midX, y: r.minY - 5 * unit))
             }
         }
         .overlay { ScanLine() }
@@ -102,7 +99,7 @@ struct CameraWindow: View {
                 #else
                 if model.cameraRunning { CameraPreview(session: model.camera.session) }
                 #endif
-                DetectionOverlay(snapshot: s, bowSide: model.isRightHanded ? .left : .right)
+                DetectionOverlay(snapshot: s)
             }
             .aspectRatio(s.aspect, contentMode: .fit)
             .overlay(alignment: .topTrailing) { buttons.padding(6) }
@@ -126,14 +123,15 @@ struct CameraWindow: View {
             .buttonStyle(.plain).foregroundStyle(.white).help(help).accessibilityLabel(help)
     }
     private func status(_ s: TrackingSnapshot) -> some View {
-        HStack(spacing: 8) {
-            Text(!s.visionReady ? "PREPARING" : s.archery.state.label).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 2)
+        let n = model.status
+        return HStack(spacing: 8) {
+            Text(!n.ready ? "PREPARING" : s.archery.state.label).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 2)
                 .background(s.archery.state.color, in: .rect(cornerRadius: 4))
-            Text(s.body.map { "BODY \(Int($0.confidence * 100))%" } ?? "HANDS \(s.hands.count)/2").foregroundStyle(s.body == nil && s.hands.isEmpty ? .gray : .detect)
+            Text(n.hand.map { "HAND \(Int($0 * 100))%" } ?? "NO HAND").foregroundStyle(n.hand == nil ? .gray : .detect)
             Spacer(minLength: 0)
-            Text("\(Int(s.cameraFPS.rounded())) FPS").foregroundStyle(.white)
-            Text("VISION \(Int(s.visionFPS.rounded()))/s").foregroundStyle(.white.opacity(0.6))
-                .help("How many times a second Vision finds your joints. Optical flow follows them on the frames in between.")
+            Text("\(Int(n.fps.rounded())) FPS").foregroundStyle(.white)
+            Text("VISION \(Int(n.vision.rounded()))/s").foregroundStyle(.white.opacity(0.6))
+                .help("How many times a second Vision finds your hand. Optical flow follows it on the frames in between.")
         }
         .font(.system(size: model.cameraExpanded ? 15 : 10, weight: .bold, design: .monospaced)).lineLimit(1)
         .padding(8)

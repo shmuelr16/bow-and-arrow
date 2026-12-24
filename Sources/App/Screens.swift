@@ -31,7 +31,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    private var showsCamera: Bool { model.phase == .range }
+    private var showsCamera: Bool { model.phase == .range && !model.usesPointer }
 
     var body: some View {
         ZStack {
@@ -43,7 +43,6 @@ struct RootView: View {
                 button: "Open System Settings", action: model.openCameraSettings)
             case .noCamera: MessageView(icon: "web.camera", title: "No camera found",
                 text: "Connect a camera, or close any other app that is using it, and try again.", button: "Try again", action: model.requestCamera)
-            case .handedness: HandednessView()
             case .range: RangeView()
             }
             if showsCamera {
@@ -100,13 +99,17 @@ struct WelcomeView: View {
     var body: some View {
         Panel {
             Text("Bow and Arrow").font(.system(size: 44, weight: .bold, design: .serif))
-            Text("Your body is the controller. The camera follows your hands, so you can aim, draw and release for real.").font(.title3)
+            Text("Aim with one hand in front of the camera. Stay in your chair and move as you like.").font(.title3)
             VStack(alignment: .leading, spacing: 10) {
                 Label("Everything runs on this Mac", systemImage: "laptopcomputer")
                 Label("The camera image is never saved", systemImage: "internaldrive")
                 Label("Nothing is ever sent anywhere", systemImage: "wifi.slash")
             }.foregroundStyle(.white.opacity(0.85))
-            BigButton(title: "Turn on the camera", action: model.requestCamera)
+            Label("Fist to draw, open hand to shoot", systemImage: "hand.raised").font(.headline)
+            HStack(spacing: 14) {
+                BigButton(title: "Play with the camera", action: model.requestCamera)
+                Button("Play with the trackpad") { model.usePointer() }.buttonStyle(.link)
+            }
             Text("macOS will ask for your permission next.").font(.caption).foregroundStyle(.white.opacity(0.7))
         }
     }
@@ -117,27 +120,25 @@ struct MessageView: View {
         Panel { Image(systemName: icon).font(.system(size: 44)); Text(title).font(.title.bold()); Text(text); BigButton(title: button, action: action) }
     }
 }
-struct HandednessView: View {
-    @Environment(AppModel.self) private var model
-    var body: some View {
-        Panel {
-            Text("Which hand pulls the string?").font(.title.bold())
-            Text("Your other hand holds the bow.").foregroundStyle(.white.opacity(0.8))
-            HStack(spacing: 16) {
-                BigButton(title: "Left hand") { model.play(rightHanded: false) }
-                BigButton(title: "Right hand") { model.play(rightHanded: true) }
-            }
-        }
-    }
-}
-
 /// Stage 1 test screen: shows what the controls read, before there is a bow to look at.
 struct RangeView: View {
     @Environment(AppModel.self) private var model
+    private func point(_ p: CGPoint, _ s: CGSize) {
+        model.pointer = CGPoint(x: min(max((p.x / s.width - 0.5) / 0.46, -1), 1), y: min(max((p.y / s.height - 0.45) / 0.42, -1), 1))
+    }
+    private func hint(_ a: ArcheryOutput) -> String {
+        if model.usesPointer { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
+        switch a.state {
+        case .searching, .paused: return "Raise one hand"
+        case .aiming: return a.ready ? "Aim, then make a fist to draw" : "Open your hand"
+        case .drawing: return "Open your hand to shoot"
+        case .released: return "Shot!"
+        }
+    }
     var body: some View {
         let a = model.snapshot.archery
         GeometryReader { geo in
-            let aim = AppModel.assisted(a.aim)
+            let aim = model.assisted(a.aim)
             let c = CGPoint(x: geo.size.width * (0.5 + aim.x * 0.46), y: geo.size.height * (0.45 + aim.y * 0.42))
             let r = geo.size.height * 0.42 * 0.3
             ZStack {
@@ -151,20 +152,30 @@ struct RangeView: View {
                 Circle().fill(a.state.color).frame(width: 7, height: 7)
             }
             .position(c).opacity(a.state == .paused || a.state == .searching ? 0.25 : 1)
+            Color.clear.contentShape(Rectangle())
+                .onContinuousHover { if case .active(let p) = $0 { point(p, geo.size) } }
+                .gesture(DragGesture(minimumDistance: 0).onChanged { point($0.location, geo.size); model.pointerPressed = true }.onEnded { _ in model.pointerPressed = false })
+                .allowsHitTesting(model.usesPointer)
         }
+        Text(hint(a)).font(.title2.bold()).padding(.horizontal, 22).padding(.vertical, 12).background(.black.opacity(0.5), in: .capsule)
+            .padding(.top, 34).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).allowsHitTesting(false)
         VStack(alignment: .leading, spacing: 6) {
             Text(a.state.label).font(.system(size: 30, weight: .heavy, design: .monospaced)).foregroundStyle(a.state.color)
             Text("Power \(Int(a.draw * 100))%").font(.title3.monospacedDigit())
             Text(model.lastPower.map { "Shots \(model.shots), last: \(model.lastScore ?? 0) points, power \(Int($0 * 100))%" } ?? "No shots yet").foregroundStyle(.white.opacity(0.75))
             if model.snapshot.tooDark { Label("It's dark. More light helps the camera a lot.", systemImage: "lightbulb").foregroundStyle(Color.ember) }
-            HStack { Button("Recenter aim") { model.recenter() }; Button("Change hand") { model.changeHand() } }.padding(.top, 6)
+            HStack {
+                if model.usesPointer { Button("Use the camera") { model.requestCamera() } } else {
+                    Button("Recenter aim") { model.recenter() }; Button("Use the trackpad") { model.usePointer() }
+                }
+            }.padding(.top, 6)
         }
         .padding(18).background(.black.opacity(0.45), in: .rect(cornerRadius: 16)).padding(28).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         if a.state == .paused || a.state == .searching {
             Panel {
-                Text(!model.snapshot.visionReady ? "Preparing detection" : a.state == .paused ? "Paused" : "Looking for your hands").font(.title.bold())
-                Text(!model.snapshot.visionReady ? "On Intel Macs this takes about 30 seconds each time the game opens." : "Raise both hands so the camera can see them. You can stay seated.")
+                Text(!model.snapshot.visionReady ? "Preparing detection" : a.state == .paused ? "Paused" : "Looking for your hand").font(.title.bold())
+                Text(!model.snapshot.visionReady ? "On Intel Macs this takes about 30 seconds each time the game opens." : "Raise one hand so the camera can see it. You can stay seated.")
             }
         }
     }

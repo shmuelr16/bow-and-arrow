@@ -4,11 +4,13 @@ A 3D archery game for Mac that you control with your body, through the computer'
 
 ## How to play
 
-- Stretch one hand forward: this hand holds the bow and aims it.
-- Pull the other hand back to your cheek: the string tightens and the power goes up.
-- Release (open your fingers, or pull back sharply): the arrow flies.
+Sit at your Mac and raise one hand.
 
-You can play sitting at a laptop: the camera only needs to see your hands. There is nothing to calibrate and no need to hold still: swaying is taken out of the aim, the draw keeps its power, and a hand that disappears for a moment doesn't spoil the shot.
+- Move your hand to aim.
+- Make a fist to draw. The power fills by itself in a second.
+- Open your hand to shoot.
+
+There is nothing to calibrate and no need to hold still. Or play with the trackpad: point, hold to draw, let go to shoot.
 
 ## Detection view
 
@@ -17,9 +19,9 @@ A camera window in the corner shows what the computer sees: the live mirrored im
 The label under the image shows:
 
 - **State:** searching, paused, aiming, drawing or released.
-- **Body %:** the average of the confidence values Vision reports for the visible joints. Vision's single whole-body value was 1.0 in every test, so it is not used.
+- **Hand %:** the average of the confidence values Vision reports for the visible joints of the playing hand. Vision's single whole-hand value was 1.0 in every test, so it is not used.
 - **FPS:** camera frames tracked per second.
-- **Vision /s:** how many times a second Vision finds the joints. Optical flow follows them on the frames in between.
+- **Vision /s:** how many times a second Vision finds the hand. Optical flow follows it on the frames in between.
 
 ## Technology
 

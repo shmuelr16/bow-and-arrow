@@ -4,79 +4,93 @@ enum ShotState: String { case searching, paused, aiming, drawing, released }
 
 struct ArcheryInput {
     var time: Double
-    /// Nil when that hand can't be seen.
-    var bowHand: CGPoint?
-    var stringHand: CGPoint?
-    /// Wrist to knuckles, in units of frame height. Tells how close the player sits.
-    var handSize: Double?
+    /// The middle of the playing hand's palm. Nil when it can't be seen.
+    var hand: CGPoint?
     /// The base of the neck. When the whole player sways, this moves too and is taken out of the aim.
     var torso: CGPoint?
     /// Set only on the frame a new finger detection arrives.
     var fingers: FingerReading?
-    /// False when Vision doesn't see the player at all.
-    var playerVisible: Bool
     var aspect: CGFloat
 }
 
 struct ArcheryOutput: Equatable {
     var state: ShotState
-    /// 0...1. While drawing it only goes up, so a wavering hand keeps its power.
+    /// 0...1. Fills by itself while the fist is closed.
     var draw = 0.0
     /// -1...1 in both directions, y down.
     var aim = CGPoint.zero
+    /// False until an open hand has been seen, so a fist raised into view can't start a shot.
+    var ready = false
     /// Power of the shot, set on the one frame it is released.
     var shotPower: Double?
 }
 
-/// Turns hand positions into aiming, drawing and releasing. Built for someone who sits at a laptop
-/// and never holds still: there is nothing to calibrate, and one lost hand doesn't spoil a shot.
+/// One-hand archery: move the hand to aim, make a fist to draw, open it to shoot.
+/// Only a clear change between fist and open hand matters, so moving around never changes the state.
 struct ArcheryInterpreter {
-    private static let gracePeriod = 1.5
+    private static let gracePeriod = 1.5, drawTime = 1.0, weakest = 0.25
 
     private var output = ArcheryOutput(state: .searching)
-    private var bowFilter = OneEuroFilter(minCutoff: 1.5, beta: 12), stringFilter = OneEuroFilter(minCutoff: 1.5, beta: 12)
     private var aimFilter = OneEuroFilter(minCutoff: 0.8, beta: 5), torsoFilter = OneEuroFilter(minCutoff: 0.8, beta: 4)
-    private var lastSeen: Double?, handSize: Double?
-
+    private var lastSeen: Double?
     private var centerSamples: [CGPoint] = [], centerStart: Double?, center: CGPoint?
     private var torso: CGPoint?, torsoAtCenter: CGPoint?
     private var held: CGPoint?, aims: [(time: Double, aim: CGPoint)] = []
 
-    private var reaches: [(time: Double, reach: Double)] = []
-    private var closeSince: Double?, calmReach: Double?
-    private var tightestGrip: Double?, openReadings = 0, lastFingers = -10.0
-    private var releasedAt = 0.0, needsRearm = false
-
-    private mutating func endDraw() {
-        reaches = []; closeSince = nil; calmReach = nil; tightestGrip = nil; openReadings = 0; output.draw = 0
-    }
+    /// This player's own fist and open hand, as the camera sees them.
+    private var tightest = 0.25, widest = 0.75
+    private var fistReadings = 0, openReadings = 0, firstOpen = 0.0
+    private var drawStart = 0.0, releasedAt = 0.0
 
     mutating func update(_ input: ArcheryInput) -> ArcheryOutput {
         output.shotPower = nil
-        guard input.playerVisible, input.bowHand != nil || input.stringHand != nil else {
-            openReadings = 0; calmReach = nil
+        guard let hand = input.hand else {
+            fistReadings = 0; openReadings = 0
             if let seen = lastSeen, input.time - seen < Self.gracePeriod { return output }
-            if output.state == .drawing { needsRearm = true }
             output.state = lastSeen == nil ? .searching : .paused
-            endDraw(); center = nil; centerStart = nil; centerSamples = []; held = nil
+            output.draw = 0; output.ready = false
+            center = nil; centerStart = nil; centerSamples = []; held = nil; aims = []
             return output
         }
         lastSeen = input.time
         if output.state == .searching || output.state == .paused { output.state = .aiming }
-        if output.state == .released, input.time - releasedAt > 0.7 { output.state = .aiming }
-        if let bow = input.bowHand { updateAim(bow, input) }
-        // With one hand missing, the draw simply stays as it was.
-        if let bow = input.bowHand, let string = input.stringHand { updateDraw(bow, string, input) }
+        if output.state == .released, input.time - releasedAt > 0.8 { output.state = .aiming }
+        if output.state != .released { updateAim(hand, input) }
+        if let r = input.fingers, r.confidence >= 0.3 { read(r, at: input.time) }
+        if output.state == .drawing { output.draw = min((input.time - drawStart) / Self.drawTime, 1) }
         return output
     }
 
-    // MARK: Aim
+    private mutating func read(_ r: FingerReading, at time: Double) {
+        // Learn this hand's range quickly, and let it drift back slowly so one bad reading is forgotten.
+        tightest = r.openness < tightest ? tightest + 0.5 * (r.openness - tightest) : min(tightest + 0.002, 0.3)
+        widest = r.openness > widest ? widest + 0.5 * (r.openness - widest) : max(widest - 0.002, 0.65)
+        let level = (r.openness - tightest) / (widest - tightest)
+        // Between the two limits nothing changes. This is what keeps the state calm.
+        if level < 0.35 { fistReadings += 1; openReadings = 0 }
+        else if level > 0.65 { if openReadings == 0 { firstOpen = time }; openReadings += 1; fistReadings = 0 }
+        else { return }
 
-    private mutating func updateAim(_ bow: CGPoint, _ input: ArcheryInput) {
+        switch output.state {
+        case .aiming:
+            if openReadings >= 2 { output.ready = true }
+            if output.ready, fistReadings >= 2 { output.state = .drawing; drawStart = time; output.draw = 0 }
+        case .drawing where openReadings >= 2:
+            let power = min((firstOpen - drawStart) / Self.drawTime, 1)
+            output.draw = 0
+            guard power >= Self.weakest else { output.state = .aiming; return }
+            // Opening the hand moves it, so shoot where it pointed just before.
+            output.aim = aims.last { $0.time <= firstOpen - 0.12 }?.aim ?? output.aim
+            output.shotPower = power; output.state = .released; releasedAt = time
+        default: break
+        }
+    }
+
+    private mutating func updateAim(_ hand: CGPoint, _ input: ArcheryInput) {
         if let t = input.torso { torso = torsoFilter.filter(t, at: input.time) }
         guard let center else {
             // Wherever the hand is in the first moments becomes the middle. It may move meanwhile.
-            centerSamples.append(bow)
+            centerSamples.append(hand)
             if centerStart == nil { centerStart = input.time }
             if input.time - centerStart! > 0.6 {
                 let n = Double(centerSamples.count)
@@ -87,17 +101,17 @@ struct ArcheryInterpreter {
             return
         }
         if torsoAtCenter == nil { torsoAtCenter = torso }
-        var p = bow
+        var p = hand
         if let now = torso, let start = torsoAtCenter { p.x -= now.x - start.x; p.y -= now.y - start.y }
         p = aimFilter.filter(p, at: input.time)
         // The aim follows on a short leash: small tremors inside it do nothing. Longer while drawing.
-        let leash = output.state == .drawing ? 0.02 : 0.01
+        let leash = output.state == .drawing ? 0.025 : 0.012
         if let h = held {
-            let dx = (p.x - h.x) * input.aspect, dy = p.y - h.y, d = hypot(dx, dy)
+            let d = hypot((p.x - h.x) * input.aspect, p.y - h.y)
             if d > leash { let k = (d - leash) / d; held = CGPoint(x: h.x + (p.x - h.x) * k, y: h.y + (p.y - h.y) * k) }
         } else { held = p }
         output.aim = CGPoint(x: Self.spread(held!.x, center: center.x), y: Self.spread(held!.y, center: center.y))
-        aims.append((input.time, output.aim)); aims.removeAll { input.time - $0.time > 0.4 }
+        aims.append((input.time, output.aim)); aims.removeAll { input.time - $0.time > 1 }
     }
 
     /// Uses the whole camera picture: the middle is the player's own, and the picture's edges are the limits.
@@ -105,63 +119,28 @@ struct ArcheryInterpreter {
         let edge = 0.08, room = v < center ? center - edge : 1 - edge - center
         return min(max((v - center) / max(room, 0.22), -1), 1)
     }
+}
 
-    // MARK: Draw and release
-
-    private mutating func updateDraw(_ bowRaw: CGPoint, _ stringRaw: CGPoint, _ input: ArcheryInput) {
-        // The scale follows how close the player sits, but stays fixed during a draw.
-        if let size = input.handSize, output.state != .drawing { handSize = handSize.map { $0 + 0.05 * (size - $0) } ?? size }
-        let size = min(max(handSize ?? 0.14, 0.05), 0.22), rest = 1.6 * size, span = 1.8 * size
-        let bow = bowFilter.filter(bowRaw, at: input.time), string = stringFilter.filter(stringRaw, at: input.time)
-        /// 0 with the hands near each other, 1 at full draw, more when pulled further.
-        let reach = (Double(bow.distance(to: string, aspect: input.aspect)) - rest) / span
-
-        if needsRearm, reach < 0.35 { needsRearm = false }
-        if output.state == .aiming, !needsRearm, reach > 0.25 { endDraw(); output.state = .drawing }
-        guard output.state == .drawing else { return }
-
-        reaches.append((input.time, reach)); reaches.removeAll { input.time - $0.time > 0.4 }
-        output.draw = max(output.draw, min(max(reach, 0), 1))
-        if reach < 0.1 {
-            if closeSince == nil { closeSince = input.time }
-            // Hands brought back together on purpose: no shot.
-            if input.time - closeSince! > 0.25 { endDraw(); output.state = .aiming }
-            return
+/// Trackpad or mouse: point to aim, hold to draw, let go to shoot. Needs no camera.
+struct PointerArchery {
+    private var pressedAt: Double?, releasedAt = -10.0
+    mutating func update(time: Double, aim: CGPoint, pressed: Bool) -> ArcheryOutput {
+        var out = ArcheryOutput(state: .aiming, aim: aim, ready: true)
+        if pressed {
+            if pressedAt == nil { pressedAt = time }
+            out.state = .drawing; out.draw = min(time - pressedAt!, 1)
+        } else if let start = pressedAt {
+            pressedAt = nil
+            if time - start >= 0.25 { out.shotPower = min(time - start, 1); releasedAt = time }
         }
-        closeSince = nil
-        guard fingersOpened(input) || pulledSharply(input.time, reach) else { return }
-        output.shotPower = output.draw
-        // Letting go shakes the bow hand too, so shoot where it pointed a moment earlier.
-        output.aim = aims.last { input.time - $0.time >= 0.15 }?.aim ?? output.aim
-        output.state = .released; releasedAt = input.time; needsRearm = true
-        endDraw()
-    }
-
-    private mutating func fingersOpened(_ input: ArcheryInput) -> Bool {
-        guard let r = input.fingers, r.confidence >= 0.35 else { return false }
-        lastFingers = input.time
-        // Judged against this hand's own tightest grip: seen from the front, a closed hand can look half open.
-        let grip = min(tightestGrip ?? r.openness, r.openness)
-        tightestGrip = grip
-        guard r.openness > 0.5, r.openness > grip + 0.3 else { openReadings = 0; return false }
-        openReadings += 1
-        // One very clear reading is enough; otherwise wait for a second.
-        return openReadings >= 2 || (r.confidence > 0.6 && r.openness > 0.8)
-    }
-
-    /// The backup for when the fingers can't be read. It takes a real jerk, so ordinary moving never fires.
-    private mutating func pulledSharply(_ time: Double, _ reach: Double) -> Bool {
-        guard let old = reaches.last(where: { time - $0.time >= 0.1 }) else { return false }
-        let speed = (reach - old.reach) / (time - old.time)
-        if let calm = calmReach, time - lastFingers > 1, speed > 2.4, reach > calm + 0.35 { return true }
-        if abs(speed) < 0.8, time - reaches[0].time > 0.3 { calmReach = reach }
-        return false
+        if !pressed, time - releasedAt < 0.5 { out.state = .released }
+        return out
     }
 }
 
 /// Gently draws the aim toward a nearby target, so shaky hands can still hit.
 enum AimAssist {
-    static func apply(_ aim: CGPoint, target: CGPoint, radius: Double, strength: Double = 0.6) -> CGPoint {
+    static func apply(_ aim: CGPoint, target: CGPoint, radius: Double, strength: Double = 0.8) -> CGPoint {
         let d = hypot(aim.x - target.x, aim.y - target.y)
         guard d < radius, radius > 0 else { return aim }
         let pull = strength * (1 - d / radius)
