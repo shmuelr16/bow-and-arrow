@@ -8,7 +8,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: xcodebuild -project BowAndArrow.xcodeproj -scheme BowAndArrow -configuration Debug -derivedDataPath build/debug ONLY_ACTIVE_ARCH=YES test
@@ -16,7 +16,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: compnerd/gha-setup-swift@main
-        with: { branch: swift-6.1-release, tag: 6.1-RELEASE }
+        with: { swift-version: swift-6.1-release, swift-build: 6.1-RELEASE }
       - run: swift test

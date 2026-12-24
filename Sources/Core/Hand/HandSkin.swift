@@ -32,7 +32,12 @@ enum HandSkin {
     }
     /// A smooth curve through three points.
     static func curve(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>) -> [SIMD2<Float>] {
-        (0...10).map { let t = Float($0) / 10, m = b * 2 - (a + c) * 0.5; return a * (1 - t) * (1 - t) + m * 2 * t * (1 - t) + c * t * t }
+        let m: SIMD2<Float> = b * 2 - (a + c) * 0.5
+        return (0...10).map { (i: Int) -> SIMD2<Float> in
+            let t = Float(i) / 10, u = 1 - t
+            let ends: SIMD2<Float> = a * (u * u) + c * (t * t)
+            return ends + m * (2 * t * u)
+        }
     }
     static let palmLines: [(pts: [SIMD2<Float>], depth: Float)] = [
         (curve(SIMD2(0.043, -0.064), SIMD2(0.014, -0.070), SIMD2(-0.014, -0.086)), 1),
