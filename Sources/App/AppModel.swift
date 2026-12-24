@@ -19,6 +19,9 @@ import Observation
     var shots = 0
     var lastPower: Double?
     var lastScore: Int?
+    var total = 0
+    var landed = 0
+    var landedAt = 0.0
 
     @ObservationIgnored let engine = TrackingEngine()
     @ObservationIgnored private(set) var camera: CameraSource!
@@ -82,8 +85,15 @@ import Observation
     /// Makes the place where the hand is now the middle of the aim.
     func recenter() { engine.restart() }
 
-    /// A stand-in target in the middle of the screen, until the 3D one exists.
+    /// The target is straight ahead, so that is where the aim is helped to.
     func assisted(_ aim: CGPoint) -> CGPoint { usesPointer ? aim : AimAssist.apply(aim, target: .zero, radius: 0.45) }
+
+    @ObservationIgnored @MainActor private(set) lazy var world: World? = {
+        guard let w = try? World() else { return nil }
+        w.input = { [weak self] in guard let self else { return (ArcheryOutput(state: .paused), .zero) }; return (snapshot.archery, assisted(snapshot.archery.aim)) }
+        w.onLand = { [weak self] in self?.lastScore = $0; self?.landedAt = CACurrentMediaTime(); self?.total += $0; self?.landed += 1 }
+        return w
+    }()
 
     private func receive(_ s: TrackingSnapshot) {
         guard !usesPointer else { return }
@@ -94,8 +104,7 @@ import Observation
     private func count(_ a: ArcheryOutput) {
         guard phase == .range, let p = a.shotPower else { return }
         shots += 1; lastPower = p
-        let aim = assisted(a.aim), miss = hypot(aim.x * 1.6, aim.y) / 0.3
-        lastScore = miss < 1 ? 10 - Int(miss * 10) : 0
+        MainActor.assumeIsolated { world?.shoot(power: p, aim: assisted(a.aim)) }
     }
 
     /// Expanding fills the whole screen; shrinking puts the window back as it was.

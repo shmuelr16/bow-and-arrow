@@ -9,7 +9,7 @@ import SwiftUI
         /// Development only: BOW_SNAPSHOT=/path.png saves a picture of the window. Never runs with the real camera.
         func applicationDidFinishLaunching(_ note: Notification) {
             let env = ProcessInfo.processInfo.environment
-            if let folder = env["BOW_STUDIO"] { let s = Studio(); studio = s; Task { await s.run(folder: folder) }; return }
+            if let folder = env["BOW_STUDIO"] { let s = Studio(); studio = s; Task { if env["BOW_RANGE"] != nil { await s.range(folder: folder) } else { await s.run(folder: folder) } }; return }
             guard let path = env["BOW_SNAPSHOT"], env["BOW_TEST_IMAGE"] != nil || env["BOW_SCREEN"] != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + (Double(env["BOW_DELAY"] ?? "") ?? 5)) {
                 if let view = NSApp.windows.first(where: { $0.isVisible })?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
@@ -37,7 +37,8 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            DuskBackground()
+            // Built while the player is still on the first screen.
+            DuskBackground().task { await model.world?.load() }
             switch model.phase {
             case .welcome: WelcomeView()
             case .denied: MessageView(icon: "video.slash", title: "The camera is turned off",
@@ -122,13 +123,14 @@ struct MessageView: View {
         Panel { Image(systemName: icon).font(.system(size: 44)); Text(title).font(.title.bold()); Text(text); BigButton(title: button, action: action) }
     }
 }
-/// Stage 1 test screen: shows what the controls read, before there is a bow to look at.
+/// The range, with the sight and the readings on top.
 struct RangeView: View {
     @Environment(AppModel.self) private var model
     private func point(_ p: CGPoint, _ s: CGSize) {
-        model.pointer = CGPoint(x: min(max((p.x / s.width - 0.5) / 0.46, -1), 1), y: min(max((p.y / s.height - 0.45) / 0.42, -1), 1))
+        model.pointer = Sight.aim(at: p, s)
     }
     private func hint(_ a: ArcheryOutput) -> String {
+        if a.state != .drawing, CACurrentMediaTime() - model.landedAt < 1.6, let s = model.lastScore { return s == 10 ? "Bullseye! 10 points" : s > 0 ? "\(s) points" : "Missed" }
         if model.usesPointer { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
         switch a.state {
         case .searching, .paused: return "Raise one hand"
@@ -139,15 +141,10 @@ struct RangeView: View {
     }
     var body: some View {
         let a = model.snapshot.archery
+        if let world = model.world { WorldView(world: world).ignoresSafeArea() }
         GeometryReader { geo in
             let aim = model.assisted(a.aim)
-            let c = CGPoint(x: geo.size.width * (0.5 + aim.x * 0.46), y: geo.size.height * (0.45 + aim.y * 0.42))
-            let r = geo.size.height * 0.42 * 0.3
-            ZStack {
-                ForEach(Array([Color.white, .black, .blue, .red, .yellow].enumerated()), id: \.offset) { i, color in
-                    Circle().fill(color.opacity(0.85)).frame(width: r * 2 * (1 - Double(i) * 0.2), height: r * 2 * (1 - Double(i) * 0.2))
-                }
-            }.position(x: geo.size.width * 0.5, y: geo.size.height * 0.45)
+            let c = Sight.screen(aim, geo.size)
             ZStack {
                 Circle().trim(from: 0, to: a.draw).stroke(Color.ember, style: .init(lineWidth: 6, lineCap: .round)).rotationEffect(.degrees(-90)).frame(width: 78, height: 78)
                 Circle().stroke(.white.opacity(0.85), lineWidth: 2).frame(width: 60 - 34 * a.draw, height: 60 - 34 * a.draw)
@@ -164,7 +161,7 @@ struct RangeView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(a.state.label).font(.system(size: 30, weight: .heavy, design: .monospaced)).foregroundStyle(a.state.color)
             Text("Power \(Int(a.draw * 100))%").font(.title3.monospacedDigit())
-            Text(model.lastPower.map { "Shots \(model.shots), last: \(model.lastScore ?? 0) points, power \(Int($0 * 100))%" } ?? "No shots yet").foregroundStyle(.white.opacity(0.75))
+            Text(model.lastPower.map { "Shots \(model.shots), last: \(model.lastScore ?? 0) points, power \(Int($0 * 100))%, total \(model.total)" } ?? "No shots yet").foregroundStyle(.white.opacity(0.75))
             if model.snapshot.tooDark { Label("It's dark. More light helps the camera a lot.", systemImage: "lightbulb").foregroundStyle(Color.ember) }
             HStack {
                 if model.usesPointer { Button("Use the camera") { model.requestCamera() } } else {

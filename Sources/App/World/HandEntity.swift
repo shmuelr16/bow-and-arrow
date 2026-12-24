@@ -11,7 +11,7 @@ import simd
     static func material(_ t: HandTextures) throws -> PhysicallyBasedMaterial {
         func texture(_ i: CGImage, _ s: TextureResource.Semantic) throws -> MaterialParameters.Texture { .init(try TextureResource(image: i, options: .init(semantic: s))) }
         var m = PhysicallyBasedMaterial()
-        m.baseColor = .init(tint: .white, texture: try texture(t.color, .color))
+        m.baseColor = .init(tint: NSColor(srgbRed: 0.93, green: 0.84, blue: 0.77, alpha: 1), texture: try texture(t.color, .color))
         m.normal = .init(texture: try texture(t.normal, .normal))
         m.roughness = .init(scale: 1, texture: try texture(t.roughness, .raw))
         m.metallic = .init(floatLiteral: 0); m.specular = .init(floatLiteral: 0.42)
@@ -25,33 +25,21 @@ import simd
 
     init(mesh: HandMesh, material: PhysicallyBasedMaterial, mirrored: Bool) throws {
         self.mirrored = mirrored
-        let k: Float = mirrored ? -1 : 1, flip = V3(k, 1, 1)
-        var part = MeshResource.Part(id: "skin", materialIndex: 0)
-        part.positions = MeshBuffer(mesh.positions.map { $0 * flip })
-        part.normals = MeshBuffer(mesh.normals.map { $0 * flip })
-        part.tangents = MeshBuffer(mesh.tangents.map { $0 * flip })
-        part.bitangents = MeshBuffer(zip(mesh.normals, mesh.tangents).map { cross($0, $1) * flip })
-        part.textureCoordinates = MeshBuffer(mesh.uvs.map { SIMD2($0.x, 1 - $0.y) })
-        var index = mesh.indices
-        if mirrored { for i in stride(from: 0, to: index.count, by: 3) { index.swapAt(i + 1, i + 2) } }
-        part.triangleIndices = MeshBuffer(index)
-        part.skeletonID = "bones"
-        let influences = zip(mesh.joints, mesh.weights).flatMap { j, w in (0..<4).map { MeshJointInfluence(jointIndex: Int(j[$0]), weight: w[$0]) } }
-        part.jointInfluences = .init(influences: MeshBuffers.JointInfluences(influences), influencesPerVertex: 4)
-
-        let rest = Self.transforms(HandShape(flex: Array(repeating: .zero, count: 5)), mirrored)
-        let joints = (0..<HandRig.jointCount).map { j in
-            MeshResource.Skeleton.Joint(name: HandRig.names[j], parentIndex: HandRig.parents[j],
-                                        inverseBindPoseMatrix: Self.mirror(HandRig.inverseBind[j], mirrored), restPoseTransform: rest[j])
+        var m = mesh
+        if mirrored {
+            let flip = V3(-1, 1, 1)
+            m.positions = m.positions.map { $0 * flip }; m.normals = m.normals.map { $0 * flip }; m.tangents = m.tangents.map { $0 * flip }
+            for i in stride(from: 0, to: m.indices.count, by: 3) { m.indices.swapAt(i + 1, i + 2) }
         }
-        var contents = MeshResource.Contents()
-        contents.skeletons = [MeshResource.Skeleton(id: "bones", joints: joints)]
-        contents.models = [MeshResource.Model(id: "hand", parts: [part])]
-        contents.instances = [MeshResource.Instance(id: "hand", model: "hand")]
-        entity = ModelEntity(mesh: try MeshResource.generate(from: contents), materials: [material])
+        let rest = Self.transforms(HandShape(flex: Array(repeating: .zero, count: 5)), mirrored)
+        let bones = SkinnedMesh.Bones(names: HandRig.names, parents: HandRig.parents, inverseBind: HandRig.inverseBind.map { Self.mirror($0, mirrored) }, rest: rest)
+        entity = ModelEntity(mesh: try SkinnedMesh.make(m, bones: bones, mirrored: mirrored), materials: [material])
     }
 
-    func apply(_ shape: HandShape) { entity.jointTransforms = Self.transforms(shape, mirrored) }
+    /// `forearm` stretches the arm past the wrist, so its end stays out of view.
+    func apply(_ shape: HandShape, forearm: Float = 1) {
+        var t = Self.transforms(shape, mirrored); t[HandRig.forearm].scale.z = forearm; entity.jointTransforms = t
+    }
 
     private static func mirror(_ m: simd_float4x4, _ on: Bool) -> simd_float4x4 { let s = simd_float4x4(diagonal: SIMD4(on ? -1 : 1, 1, 1, 1)); return s * m * s }
     private static func transforms(_ shape: HandShape, _ mirrored: Bool) -> [Transform] {

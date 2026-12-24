@@ -12,6 +12,12 @@ Sit at your Mac and raise one hand.
 
 There is nothing to calibrate and no need to hold still. Or play with the trackpad: point, hold to draw, let go to shoot.
 
+## The range
+
+A 3D range at sunset: detailed hands on a bow whose limbs bend, a string that stretches, arrows that fall with gravity and stick, and sounds made in code. Your hand moves the bow; the game moves the second hand on the string. Weak shots drop lower.
+
+The target, its stand and the trees are simple stand-ins for now. Picture sharpness adjusts by itself to keep the game smooth.
+
 ## Detection view
 
 A camera window in the corner shows what the computer sees: the live mirrored image, a green box around the body, a small box around each hand, skeleton lines, a dot on every joint, and a scan line. One button expands it to full screen and one hides it.

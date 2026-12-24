@@ -41,6 +41,42 @@ import RealityKit
         } catch { NSLog("STUDIO failed: %@", "\(error)") }
         NSApp.terminate(nil)
     }
+    /// Plays one shot on the real range and photographs it. With BOW_RANGE=1.
+    func range(folder: String) async {
+        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Measuring"); defer { ProcessInfo.processInfo.endActivity(activity) }
+        NSApp.windows.forEach { $0.orderOut(nil) }
+        guard let world = try? World() else { return }
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 750), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = world.view; window.orderFrontRegardless()
+        world.view.adapts = false
+        let start = Date(); await world.load(); NSLog("STUDIO range ready in %.1f s", -start.timeIntervalSinceNow)
+        var state = ArcheryOutput(state: .aiming), aim = CGPoint(x: -0.25, y: 0.1); world.input = { (state, aim) }; world.onLand = { NSLog("STUDIO landed, score %d", $0) }
+        func shot(_ path: String) async { if let i = await world.view.picture() { try? NSBitmapImageRep(cgImage: i).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path)) } }
+        func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        if ProcessInfo.processInfo.environment["BOW_BENCH"] != nil {
+            func measure(_ n: String) async { await wait(1.2); let a = world.frames; await wait(2.5); NSLog("STUDIO %@: %.0f fps", n, Double(world.frames - a) / 2.5); NSLog("STUDIO    game code %.1f ms a frame", world.tickCost * 1000) }
+            await measure("all")
+            let r = world.testRoot, kids = Array(r.children)
+            world.view.sharpness = 0.8; await measure("fewer pixels"); world.view.sharpness = 2; await measure("full Retina"); world.view.sharpness = 1.25
+            for l in kids.compactMap({ $0 as? DirectionalLight }) { l.shadow = nil }; await measure("no shadow")
+            let models = kids.filter { $0 is ModelEntity }
+            models.dropFirst(2).prefix(120).forEach { $0.isEnabled = false }; await measure("and no trees")
+            models[1].isEnabled = false; await measure("and no grass")
+            models[0].isEnabled = false; await measure("and no ground")
+            world.testRig.isEnabled = false; await measure("and no hands or bow")
+            NSApp.terminate(nil); return
+        }
+        await wait(2.5); await shot("\(folder)/1rest.png")
+        state.state = .drawing; state.draw = 0.45; await wait(0.7); await shot("\(folder)/2half.png")
+        state.draw = 1; aim = CGPoint(x: 0.02, y: 0.03); await wait(1.2); await shot("\(folder)/3full.png")
+        world.shoot(power: 1, aim: aim); state = ArcheryOutput(state: .released); await wait(0.06); await shot("\(folder)/4loose.png")
+        await wait(1.6); state.state = .aiming; await shot("\(folder)/5after.png")
+        await wait(3); NSLog("STUDIO %.0f frames per second", world.framesPerSecond)
+        let around: [(String, V3, V3)] = [("6bowhand", V3(-0.42, 0.20, -0.45), V3(0.06, -0.14, -0.68)), ("7front", V3(-0.10, 0.02, -1.15), V3(0.07, -0.14, -0.65)), ("8string", V3(-0.28, 0.06, -0.22), V3(0.08, -0.11, -0.42)), ("9right", V3(0.46, 0.05, -0.50), V3(0.08, -0.13, -0.58))]
+        aim = .zero; state.state = .drawing; state.draw = 0.5; await wait(1)
+        for (n, from, to) in around { world.lookForTesting(from: World.eye + from, at: World.eye + to); await wait(0.4); await shot("\(folder)/\(n).png") }
+        NSApp.terminate(nil)
+    }
     private func save(_ path: String) async {
         let image = await withCheckedContinuation { c in view.snapshot(saveToHDR: false) { c.resume(returning: $0) } }
         guard let tiff = image?.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { NSLog("STUDIO no image"); return }

@@ -95,7 +95,7 @@ enum HandSkin {
         let q = SIMD2(p.x, p.z)
         if back < 1, f <= 0 {
             for l in palmLines { line(path(q, l.pts) + abs(wob) * 0.6, 0.00055, 0.00042 * l.depth * (1 - back), 0.55 * l.depth * (1 - back)) }
-            for z in [Float(0.0045), 0.0095] { line(p.z - z + wob * 1.5, 0.0005, 0.00030 * (1 - back), 0.45 * (1 - back)) }
+            for z in [Float(0.0045), 0.0095] { line(p.z - z + wob * 0.5, 0.0005, 0.00018 * (1 - back), 0.22 * (1 - back)) }
         }
         if back > 0, f < 0 || f > 0 {
             for v in veins { vein = max(vein, bell(path(q, v) + noise(p * 120) * 0.0006, 0.0021)) }
