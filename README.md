@@ -1,21 +1,21 @@
-# חץ וקשת
+# Bow and Arrow
 
-משחק קשתות תלת־ממדי למק ששולטים בו עם הגוף, דרך המצלמה של המחשב. בלי שלט ובלי מקלדת.
+A 3D archery game for Mac that you control with your body, through the computer's camera. No controller and no keyboard.
 
-## איך משחקים
+## How to play
 
-- מרימים יד אחת קדימה: זו היד שמחזיקה את הקשת והיא מכוונת.
-- מושכים את היד השנייה אחורה אל הלחי: המיתר נמתח והעוצמה עולה.
-- משחררים (פותחים את האצבעות או מושכים אחורה בתנועה חדה): החץ עף.
+- Stretch one hand forward: this hand holds the bow and aims it.
+- Pull the other hand back to your cheek: the string tightens and the power goes up.
+- Release (open your fingers, or pull back sharply): the arrow flies.
 
-## תצוגת הזיהוי
+## Detection view
 
-חלון מצלמה בפינה מראה מה המחשב רואה: מסגרת סביב הגוף, קווי שלד בין המפרקים, נקודות על המפרקים ואחוז זיהוי.
+A camera window in the corner shows what the computer sees: a box around the body, skeleton lines between the joints, a dot on every joint and the detection confidence.
 
-## טכנולוגיה
+## Technology
 
-אפליקציית מק נייטיב ב־Swift. זיהוי התנועות רץ כולו על המחשב, והתמונה מהמצלמה לא נשמרת ולא נשלחת לשום מקום.
+A native Mac app written in Swift. All motion detection runs on the computer. The camera image is never saved or sent anywhere.
 
-## מצב
+## Status
 
-הפרויקט בתחילת הדרך. עדיין אין קוד.
+Early days. There is no code yet.
