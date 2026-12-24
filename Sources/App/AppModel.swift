@@ -32,6 +32,9 @@ import Observation
     #endif
 
     init() {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["BOW_STUDIO"] != nil { return }
+        #endif
         camera = CameraSource(queue: engine.queue) { [engine] in engine.process($0, time: $1) }
         engine.warmUp()
         // Without this, macOS slows the game to one frame a second when its window is covered.

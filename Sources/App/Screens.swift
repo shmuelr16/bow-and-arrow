@@ -5,9 +5,11 @@ import SwiftUI
     @State private var model = AppModel()
     final class Delegate: NSObject, NSApplicationDelegate {
         #if DEBUG
+        private var studio: Studio?
         /// Development only: BOW_SNAPSHOT=/path.png saves a picture of the window. Never runs with the real camera.
         func applicationDidFinishLaunching(_ note: Notification) {
             let env = ProcessInfo.processInfo.environment
+            if let folder = env["BOW_STUDIO"] { let s = Studio(); studio = s; Task { await s.run(folder: folder) }; return }
             guard let path = env["BOW_SNAPSHOT"], env["BOW_TEST_IMAGE"] != nil || env["BOW_SCREEN"] != nil else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + (Double(env["BOW_DELAY"] ?? "") ?? 5)) {
                 if let view = NSApp.windows.first(where: { $0.isVisible })?.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
