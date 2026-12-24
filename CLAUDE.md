@@ -8,7 +8,7 @@ A 3D archery game for Mac, controlled by body movement through the camera.
 - The deliverable is a finished app (`.app`), installed in `/Applications` and opened with a double-click. Never require a run command.
 - All motion detection runs on the computer. Never save or send images or video from the camera.
 - The in-game interface is in English.
-- Talk to the user in Hebrew.
+- Talk to the user in English.
 - Original design only: no characters, names or designs from existing games or films.
 
 ## Commits
