@@ -1,4 +1,7 @@
 import XCTest
+#if SWIFT_PACKAGE
+@testable import Core
+#endif
 
 final class FlowTests: XCTestCase {
     /// Smooth random texture, shifted by (dx, dy) pixels.

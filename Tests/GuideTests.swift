@@ -1,4 +1,7 @@
 import XCTest
+#if SWIFT_PACKAGE
+@testable import Core
+#endif
 
 final class GuideTests: XCTestCase {
     private func feed(_ g: inout Guide, _ state: ShotState, ready: Bool = true, shot: Double? = nil, from: Double, seconds: Double = 1) {

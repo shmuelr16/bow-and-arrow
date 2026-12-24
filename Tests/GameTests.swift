@@ -1,4 +1,7 @@
 import XCTest
+#if SWIFT_PACKAGE
+@testable import Core
+#endif
 import simd
 
 final class GameTests: XCTestCase {

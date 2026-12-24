@@ -1,6 +1,6 @@
 name: Tests
 on:
-  push: { branches: [main] }
+  push: { branches: [main, windows] }
   pull_request:
 permissions: { contents: read }
 jobs:
@@ -12,3 +12,11 @@ jobs:
       - run: brew install xcodegen
       - run: xcodegen generate
       - run: xcodebuild -project BowAndArrow.xcodeproj -scheme BowAndArrow -configuration Debug -derivedDataPath build/debug ONLY_ACTIVE_ARCH=YES test
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: compnerd/gha-setup-swift@main
+        with: { branch: swift-6.1-release, tag: 6.1-RELEASE }
+      - run: swift test

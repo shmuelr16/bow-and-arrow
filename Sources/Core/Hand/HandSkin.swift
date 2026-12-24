@@ -5,7 +5,13 @@ import Foundation
 import simd
 
 /// Paints the skin: colour, fine relief and shine, all worked out from the place on the hand.
-struct HandTextures { let color, normal, roughness, glow: CGImage }
+struct HandTextures { let color, normal, roughness, glow: SkinImage }
+#if os(Windows)
+/// A square picture, four bytes for each pixel.
+struct SkinImage { let size: Int, bytes: [UInt8] }
+#else
+typealias SkinImage = CGImage
+#endif
 
 enum HandSkin {
     static func hash(_ x: Int32, _ y: Int32, _ z: Int32) -> Float {
@@ -175,11 +181,16 @@ enum HandSkin {
                 put(G.value, k, V3(0.95, 0.24, 0.12) * thin * (1 - 0.5 * isNail))
             } }
         } } } }
+        #if os(Windows)
+        func image(_ b: [UInt8]) -> SkinImage { SkinImage(size: size, bytes: b) }
+        return HandTextures(color: image(color), normal: image(normal), roughness: image(rough), glow: image(glow))
+        #else
         func image(_ b: [UInt8], _ space: CFString) -> CGImage {
             let provider = CGDataProvider(data: Data(b) as CFData)!
             return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: size * 4, space: CGColorSpace(name: space)!,
                            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
         }
         return HandTextures(color: image(color, CGColorSpace.sRGB), normal: image(normal, CGColorSpace.linearSRGB), roughness: image(rough, CGColorSpace.linearSRGB), glow: image(glow, CGColorSpace.sRGB))
+        #endif
     }
 }
