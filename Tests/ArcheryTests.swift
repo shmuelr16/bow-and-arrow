@@ -139,4 +139,29 @@ final class ArcheryTests: XCTestCase {
             XCTAssertNil(o.shotPower); r.t += 1.0 / 30
         }
     }
+
+    func aim(_ x: Double, _ y: Double, _ c: Calibration, wobble: Double = 0) -> [CGPoint] {
+        var it = ArcheryInterpreter(calibration: c)
+        return (0..<90).map { i in
+            let p = CGPoint(x: x + (i % 2 == 0 ? wobble : -wobble), y: y)
+            return it.update(.init(time: Double(i) / 30, bowHand: p, stringHand: p, fingers: nil, bodyVisible: true, aspect: 16.0 / 9)).aim
+        }
+    }
+    func testAimUsesTheWholePicture() {
+        let c = Calibration(aimCenterX: 0.35, aimCenterY: 0.55)
+        XCTAssertEqual(aim(0.35, 0.55, c).last!.x, 0, accuracy: 0.01)
+        XCTAssertEqual(aim(0.94, 0.94, c).last!.x, 1, accuracy: 0.02); XCTAssertEqual(aim(0.94, 0.94, c).last!.y, 1, accuracy: 0.02)
+        XCTAssertEqual(aim(0.06, 0.06, c).last!.x, -1, accuracy: 0.02)
+        XCTAssertEqual(aim(0.645, 0.55, c).last!.x, 0.5, accuracy: 0.03, "halfway to the edge is half the range")
+    }
+    func testTremblingHandAimsSteadily() {
+        let xs = aim(0.5, 0.5, Calibration(aimCenterX: 0.5, aimCenterY: 0.5), wobble: 0.01).suffix(30).map(\.x)
+        XCTAssertLessThan(xs.max()! - xs.min()!, 0.012)
+    }
+    func testHalfOpenLookingGripStillReleases() {
+        var r = rig(); r.hold(0, 0.3); r.move(0, 0.8, seconds: 0.6)
+        r.step(0.8, fingers: .init(openness: 0.5, confidence: 0.7)); r.hold(0.8, 0.2)
+        r.step(0.8, fingers: .init(openness: 0.9, confidence: 0.7))
+        XCTAssertEqual(r.shots.count, 1)
+    }
 }

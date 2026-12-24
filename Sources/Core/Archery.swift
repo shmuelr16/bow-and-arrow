@@ -43,12 +43,14 @@ struct ArcheryInterpreter {
     var calibration: Calibration { didSet { reset() } }
     private(set) var state: ShotState = .searching
 
+    /// Heavier smoothing for the aim only, so a hand that trembles still aims steadily.
+    private var aimFilter = OneEuroFilter(minCutoff: 0.7, beta: 5), aims: [(time: Double, aim: CGPoint)] = []
     private var bowFilter = OneEuroFilter(), stringFilter = OneEuroFilter(minCutoff: 3, beta: 20)
     private var lastSeen: Double?
     private var output = ArcheryOutput(state: .searching)
     private var history: [(time: Double, reach: Double)] = []
     private var settledSince: Double?, settledReach: Double?
-    private var gripSeen = false, openReadings = 0
+    private var tightestGrip: Double?, openReadings = 0
     private var releasedAt = 0.0, needsRearm = false, lastReach = 0.0
 
     init(calibration: Calibration) { self.calibration = calibration }
@@ -57,14 +59,14 @@ struct ArcheryInterpreter {
     private init(quiet c: Calibration) { calibration = c }
 
     private mutating func endDraw() {
-        history = []; settledSince = nil; settledReach = nil; gripSeen = false; openReadings = 0
+        history = []; settledSince = nil; settledReach = nil; tightestGrip = nil; openReadings = 0
     }
 
     mutating func update(_ input: ArcheryInput) -> ArcheryOutput {
         output.shotPower = nil
         guard input.bodyVisible, let bowRaw = input.bowHand, let stringRaw = input.stringHand else {
             // Ride out a short gap without moving or firing, then pause.
-            if let seen = lastSeen, input.time - seen < 0.4 { openReadings = 0; settledSince = nil; settledReach = nil; return output }
+            if let seen = lastSeen, input.time - seen < 0.6 { openReadings = 0; settledSince = nil; settledReach = nil; return output }
             state = lastSeen == nil ? .searching : .paused
             // Hands held close can hide each other. That gap alone doesn't need a new start.
             endDraw(); if lastReach > 0.35 { needsRearm = true }
@@ -78,8 +80,9 @@ struct ArcheryInterpreter {
         let reach = (Double(bow.distance(to: string, aspect: input.aspect)) - calibration.restDistance) / span
         lastReach = reach
         if input.sourceChanged { history = []; settledSince = nil; settledReach = nil }
-        output.aim = CGPoint(x: min(max((bow.x - calibration.aimCenterX) * input.aspect * 2.6, -1), 1),
-                             y: min(max((bow.y - calibration.aimCenterY) * 2.6, -1), 1))
+        let steady = aimFilter.filter(bowRaw, at: input.time)
+        output.aim = CGPoint(x: Self.spread(steady.x, center: calibration.aimCenterX), y: Self.spread(steady.y, center: calibration.aimCenterY))
+        aims.append((input.time, output.aim)); aims.removeAll { input.time - $0.time > 0.3 }
         if state == .searching || state == .paused { state = .aiming }
         if state == .released, input.time - releasedAt > 0.7 { state = .aiming }
         if needsRearm, reach < 0.2 { needsRearm = false }
@@ -94,6 +97,8 @@ struct ArcheryInterpreter {
                 // The hand moves while letting go, so use the draw from just before.
                 let before = history.filter { input.time - $0.time > 0.08 }.map(\.reach)
                 output.shotPower = min(max(settledReach ?? before.max() ?? reach, 0), 1)
+                // Letting go shakes the bow hand too, so shoot where it pointed a moment earlier.
+                output.aim = aims.last { input.time - $0.time >= 0.12 }?.aim ?? output.aim
                 state = .released; releasedAt = input.time; needsRearm = true
                 endDraw()
             }
@@ -103,10 +108,18 @@ struct ArcheryInterpreter {
         return output
     }
 
+    /// Uses the whole camera picture: the comfortable spot is the middle, and the picture's edges are the limits.
+    private static func spread(_ v: Double, center: Double) -> Double {
+        let edge = 0.06, room = v < center ? center - edge : 1 - edge - center
+        return min(max((v - center) / max(room, 0.22), -1), 1)
+    }
+
     private mutating func fingersOpened(_ reading: FingerReading?) -> Bool {
         guard let r = reading, r.confidence >= 0.4 else { return false }
-        if r.openness < 0.45 { gripSeen = true; openReadings = 0; return false }
-        guard gripSeen, r.openness > 0.65 else { openReadings = 0; return false }
+        // Judged against this hand's own tightest grip: seen from the front, a closed hand can look half open.
+        let grip = min(tightestGrip ?? r.openness, r.openness)
+        tightestGrip = grip
+        guard r.openness > 0.5, r.openness > grip + 0.3 else { openReadings = 0; return false }
         openReadings += 1
         // One very clear reading is enough; otherwise wait for a second.
         return openReadings >= 2 || (r.confidence > 0.6 && r.openness > 0.8)
@@ -119,7 +132,7 @@ struct ArcheryInterpreter {
         if let settled = settledReach, speed > 1.6, reach > settled + 0.14 { return true }
         if abs(speed) < 0.5, reach > 0.35 {
             if settledSince == nil { settledSince = time }
-            if time - settledSince! > 0.25 { settledReach = reach }
+            if time - settledSince! > 0.15 { settledReach = reach }
         } else if speed < -0.5 || settledReach == nil || reach > (settledReach ?? 0) + 0.5 {
             settledSince = nil; settledReach = nil
         }
@@ -136,7 +149,7 @@ struct CalibrationSession {
     private(set) var result: Calibration
     private var apart = 0.0
     private var samples: [(time: Double, bow: CGPoint, distance: Double)] = []
-    static let holdTime = 1.0
+    static let holdTime = 0.4
 
     init(isRightHanded: Bool) { result = Calibration(isRightHanded: isRightHanded) }
 
@@ -154,7 +167,7 @@ struct CalibrationSession {
         samples.append((time, bow, d))
         samples.removeAll { time - $0.time > Self.holdTime + 0.1 }
         let ds = samples.map(\.distance)
-        guard poseOK, ds.max()! - ds.min()! < 0.09 else { samples = Array(samples.suffix(1)); progress = 0; return }
+        guard poseOK, ds.max()! - ds.min()! < 0.16 else { samples = Array(samples.suffix(1)); progress = 0; return }
         progress = min((time - samples[0].time) / Self.holdTime, 1)
         guard progress >= 1 else { return }
         let mid = samples.count / 2, distance = ds.sorted()[mid]

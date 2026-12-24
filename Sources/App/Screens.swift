@@ -138,16 +138,16 @@ struct CalibrationView: View {
         let step = model.snapshot.calibrationStep ?? .showHands
         let bow = model.isRightHanded ? "left" : "right", string = model.isRightHanded ? "right" : "left"
         let text: (String, String) = switch step {
-        case .showHands: ("Show both hands", "Stay in your chair and lean back a little. Raise both hands to chest height, apart, so the camera sees them. Hold still.")
-        case .handsClose: ("Bring your hands close", "Reach your \(bow) hand forward, off to the side of the camera. Bring your \(string) hand near it, leaving a small gap so both can be seen. Hold still.")
-        case .fullDraw, .done: ("Pull the string", "Keep your \(bow) hand there. Close your \(string) hand and pull it back toward your cheek. Hold still.")
+        case .showHands: ("Show both hands", "Stay in your chair and lean back a little. Raise both hands to chest height, apart, so the camera sees them.")
+        case .handsClose: ("Bring your hands close", "Reach your \(bow) hand forward, off to the side of the camera. Bring your \(string) hand near it, leaving a small gap so both can be seen.")
+        case .fullDraw, .done: ("Pull the string", "Keep your \(bow) hand there. Close your \(string) hand and pull it back toward your cheek.")
         }
         VStack(alignment: .leading, spacing: 16) {
             Text("STEP \(min(step.rawValue + 1, 3)) OF 3").font(.caption.bold()).foregroundStyle(Color.ember)
             Text(text.0).font(.system(size: 34, weight: .bold, design: .serif))
             Text(text.1).font(.title3)
             ProgressView(value: model.snapshot.calibrationProgress).tint(.detect)
-            Text(!model.snapshot.visionReady ? "Preparing detection. On Intel Macs this takes about 30 seconds…" : model.snapshot.hands.count < 2 ? "I see \(model.snapshot.hands.count) of 2 hands." : model.snapshot.calibrationProgress > 0 ? "Hold still…" : "I see both hands. Move into the pose.").foregroundStyle(.white.opacity(0.75))
+            Text(!model.snapshot.visionReady ? "Preparing detection. On Intel Macs this takes about 30 seconds…" : model.snapshot.hands.count < 2 ? "I see \(model.snapshot.hands.count) of 2 hands." : model.snapshot.calibrationProgress > 0 ? "Got it…" : "I see both hands. Move into the pose.").foregroundStyle(.white.opacity(0.75))
             Button("Back") { model.phase = .handedness }.buttonStyle(.link)
         }
         .padding(30).frame(width: 440).background(.black.opacity(0.55), in: .rect(cornerRadius: 22))
