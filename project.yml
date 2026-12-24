@@ -1,0 +1,45 @@
+name: BowAndArrow
+options:
+  deploymentTarget: { macOS: "15.0" }
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    # Optical flow is far too slow without optimisation, so Debug is optimised too.
+    SWIFT_OPTIMIZATION_LEVEL: "-O"
+targets:
+  BowAndArrow:
+    type: application
+    platform: macOS
+    sources: [Sources, Resources]
+    settings:
+      base:
+        PRODUCT_NAME: "Bow and Arrow"
+        PRODUCT_MODULE_NAME: BowAndArrow
+        PRODUCT_BUNDLE_IDENTIFIER: app.bowandarrow.game
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_HARDENED_RUNTIME: YES
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Bow and Arrow"
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.sports-games
+        INFOPLIST_KEY_NSCameraUsageDescription: "Bow and Arrow uses the camera to follow your body and hands, so you can aim and shoot by moving. Everything runs on this Mac. The camera image is never saved or sent anywhere."
+      configs:
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Scripts/BowAndArrow.entitlements
+          ONLY_ACTIVE_ARCH: NO
+  CoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests, Sources/Core]
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: app.bowandarrow.tests
+schemes:
+  BowAndArrow:
+    build: { targets: { BowAndArrow: all, CoreTests: [test] } }
+    test: { targets: [CoreTests] }

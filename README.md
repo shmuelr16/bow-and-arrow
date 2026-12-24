@@ -10,12 +10,32 @@ A 3D archery game for Mac that you control with your body, through the computer'
 
 ## Detection view
 
-A camera window in the corner shows what the computer sees: a box around the body, skeleton lines between the joints, a dot on every joint and the detection confidence.
+A camera window in the corner shows what the computer sees: the live mirrored image, a green box around the body, a small box around each hand, skeleton lines, a dot on every joint, and a scan line. One button expands it to full screen and one hides it.
+
+The label under the image shows:
+
+- **State:** searching, paused, aiming, drawing or released.
+- **Body %:** the average of the confidence values Vision reports for the visible joints. Vision's single whole-body value was 1.0 in every test, so it is not used.
+- **FPS:** camera frames tracked per second.
+- **Vision /s:** how many times a second Vision finds the joints. Optical flow follows them on the frames in between.
 
 ## Technology
 
-A native Mac app written in Swift. All motion detection runs on the computer. The camera image is never saved or sent anywhere.
+A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, with RealityKit coming in stage 2. All motion detection runs on the computer. The camera image is never saved or sent anywhere, and the installed app is sandboxed without network access.
+
+- `Sources/Core`: tracking and archery rules, with no camera or interface code. Covered by `Tests`.
+- `Sources/App`: camera, Vision, and the interface.
+- `Scripts/install.sh`: builds the app and installs it in `/Applications`. Needs Xcode and XcodeGen.
+- `Scripts/make_icon.swift`: draws the app icon.
+
+## Known limits
+
+- On Macs without a Neural Engine (Intel), Vision takes about 30 seconds to load each time the game opens, then finds joints about 6 times a second.
+- Distances are measured during calibration. If you move much closer or further away, calibrate again.
+- The app is signed for local use, not notarized for sharing.
 
 ## Status
 
-Early days. There is no code yet.
+- [x] Stage 1: camera, detection view, calibration, and aim, draw and release detection
+- [ ] Stage 2: detailed hands, the bow, and shooting at one target
+- [ ] Stage 3: the forest, game modes, sounds and polish

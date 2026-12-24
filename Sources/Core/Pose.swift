@@ -1,0 +1,111 @@
+import CoreGraphics
+
+/// Every point in the app is normalised (0...1), y down, and mirrored, so it matches what the player sees.
+enum Side: Int, CaseIterable { case left, right
+    var other: Side { self == .left ? .right : .left }
+}
+
+enum BodyJoint: Int, CaseIterable {
+    case nose, leftEye, rightEye, leftEar, rightEar, neck, leftShoulder, rightShoulder
+    case leftElbow, rightElbow, leftWrist, rightWrist, root, leftHip, rightHip
+    case leftKnee, rightKnee, leftAnkle, rightAnkle
+
+    static func wrist(_ side: Side) -> BodyJoint { side == .left ? .leftWrist : .rightWrist }
+    static func elbow(_ side: Side) -> BodyJoint { side == .left ? .leftElbow : .rightElbow }
+
+    static let bones: [(BodyJoint, BodyJoint)] = [
+        (.nose, .leftEye), (.nose, .rightEye), (.leftEye, .leftEar), (.rightEye, .rightEar), (.nose, .neck),
+        (.neck, .leftShoulder), (.neck, .rightShoulder),
+        (.leftShoulder, .leftElbow), (.leftElbow, .leftWrist), (.rightShoulder, .rightElbow), (.rightElbow, .rightWrist),
+        (.neck, .root), (.root, .leftHip), (.root, .rightHip),
+        (.leftHip, .leftKnee), (.leftKnee, .leftAnkle), (.rightHip, .rightKnee), (.rightKnee, .rightAnkle)]
+}
+
+/// Raw value order: wrist, then four joints per finger from palm to tip.
+enum HandJoint: Int, CaseIterable {
+    case wrist, thumbCMC, thumbMP, thumbIP, thumbTip
+    case indexMCP, indexPIP, indexDIP, indexTip, middleMCP, middlePIP, middleDIP, middleTip
+    case ringMCP, ringPIP, ringDIP, ringTip, littleMCP, littlePIP, littleDIP, littleTip
+
+    static let bones: [(HandJoint, HandJoint)] = stride(from: 1, to: 21, by: 4).flatMap { base -> [(HandJoint, HandJoint)] in
+        let f = (0..<4).map { HandJoint(rawValue: base + $0)! }
+        return [(.wrist, f[0]), (f[0], f[1]), (f[1], f[2]), (f[2], f[3])]
+    }
+}
+
+struct TrackedPoint { var position: CGPoint; var confidence: Float }
+
+/// Joints of one body or one hand. `confidence` always comes from Vision's own per-joint values.
+struct Pose<Joint: Hashable> {
+    static var minimumConfidence: Float { 0.3 }
+    var joints: [Joint: TrackedPoint]
+
+    /// The joint's position, when Vision is sure enough about it.
+    func point(_ joint: Joint) -> CGPoint? {
+        guard let p = joints[joint], p.confidence >= Self.minimumConfidence else { return nil }
+        return p.position
+    }
+    var visible: [TrackedPoint] { joints.values.filter { $0.confidence >= Self.minimumConfidence } }
+
+    /// Mean of the confidence Vision reported for the joints on screen. Vision's single whole-body
+    /// value is always 1.0 for these requests, so it says nothing.
+    var confidence: Float {
+        let v = visible
+        return v.isEmpty ? 0 : v.reduce(0) { $0 + $1.confidence } / Float(v.count)
+    }
+    func bounds(padding: CGFloat) -> CGRect? {
+        let v = visible.map(\.position)
+        guard v.count >= 3 else { return nil }
+        let xs = v.map(\.x), ys = v.map(\.y)
+        return CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+            .insetBy(dx: -padding, dy: -padding).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+    }
+}
+typealias BodyPose = Pose<BodyJoint>
+typealias HandPose = Pose<HandJoint>
+
+extension CGPoint {
+    /// Distance in units of frame height, so it is the same in every direction.
+    func distance(to p: CGPoint, aspect: CGFloat) -> CGFloat { hypot((x - p.x) * aspect, y - p.y) }
+}
+
+/// How open a hand is: 0 is a fist or a hooked string grip, 1 is flat fingers.
+struct FingerReading: Equatable { var openness: Double; var confidence: Double }
+
+extension Pose where Joint == HandJoint {
+    func fingerReading(aspect: CGFloat) -> FingerReading? {
+        guard let wrist = point(.wrist) else { return nil }
+        var scores: [Double] = [], conf: [Double] = []
+        for base in [HandJoint.indexMCP, .middleMCP, .ringMCP, .littleMCP] {
+            let tipID = HandJoint(rawValue: base.rawValue + 3)!
+            guard let knuckle = point(base), let tip = point(tipID) else { continue }
+            let palm = wrist.distance(to: knuckle, aspect: aspect)
+            guard palm > 0.01 else { continue }
+            let ratio = Double(wrist.distance(to: tip, aspect: aspect) / palm)
+            scores.append(min(max((ratio - 1.15) / 0.65, 0), 1))
+            conf.append(Double(min(joints[base]!.confidence, joints[tipID]!.confidence)))
+        }
+        guard scores.count >= 2 else { return nil }
+        return FingerReading(openness: scores.reduce(0, +) / Double(scores.count), confidence: conf.reduce(0, +) / Double(conf.count))
+    }
+}
+
+/// Decides which detected hand belongs to which wrist. Distance is more reliable than Vision's left/right guess.
+func assignHands(_ hands: [(pose: HandPose, guess: Side?)], body: BodyPose?, aspect: CGFloat) -> [Side: HandPose] {
+    var pairs: [(side: Side, index: Int, cost: CGFloat)] = []
+    for (i, hand) in hands.enumerated() {
+        guard let wrist = hand.pose.joints[.wrist]?.position else { continue }
+        for side in Side.allCases {
+            if let bodyWrist = body?.point(.wrist(side)) {
+                let d = wrist.distance(to: bodyWrist, aspect: aspect)
+                if d < 0.2 { pairs.append((side, i, d)) }
+            } else if hand.guess == side { pairs.append((side, i, 0.2)) }
+        }
+    }
+    var result: [Side: HandPose] = [:], used = Set<Int>()
+    for p in pairs.sorted(by: { $0.cost < $1.cost }) where result[p.side] == nil && !used.contains(p.index) {
+        result[p.side] = hands[p.index].pose
+        used.insert(p.index)
+    }
+    return result
+}
