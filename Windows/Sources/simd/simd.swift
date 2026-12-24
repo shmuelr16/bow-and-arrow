@@ -40,6 +40,11 @@ public struct simd_float4x4: Equatable {
     public init(columns c: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)) { columns = c }
     public init(diagonal d: SIMD4<Float>) { self.init(SIMD4(d.x, 0, 0, 0), SIMD4(0, d.y, 0, 0), SIMD4(0, 0, d.z, 0), SIMD4(0, 0, 0, d.w)) }
     public init(_ q: simd_quatf) { let m = simd_float3x3(q); self.init(SIMD4(m.columns.0, 0), SIMD4(m.columns.1, 0), SIMD4(m.columns.2, 0), SIMD4(0, 0, 0, 1)) }
+    public subscript(column: Int) -> SIMD4<Float> {
+        get { [columns.0, columns.1, columns.2, columns.3][column] }
+        set { switch column { case 0: columns.0 = newValue; case 1: columns.1 = newValue; case 2: columns.2 = newValue; default: columns.3 = newValue } }
+    }
+    public subscript(column: Int, row: Int) -> Float { get { self[column][row] } set { self[column][row] = newValue } }
     public static func == (a: Self, b: Self) -> Bool { a.columns == b.columns }
     public static func * (m: Self, v: SIMD4<Float>) -> SIMD4<Float> { let a = m.columns.0 * v.x + m.columns.1 * v.y, b = m.columns.2 * v.z + m.columns.3 * v.w; return a + b }
     public static func * (a: Self, b: Self) -> Self { Self(a * b.columns.0, a * b.columns.1, a * b.columns.2, a * b.columns.3) }
