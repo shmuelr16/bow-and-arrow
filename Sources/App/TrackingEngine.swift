@@ -27,6 +27,7 @@ final class TrackingEngine {
     private var history = FrameHistory(), frameIndex = 0
     private var body: BodyPose?, hands: [Side: HandPose] = [:]
     private var bodyMisses = 0, lastBodyTime = 0.0, handMisses: [Side: Int] = [:]
+    private var lastHandTime = 0.0, wristSource: [Side: Bool] = [:]
     private var fingers: FingerReading?
     private var bodyFilters: [BodyJoint: OneEuroFilter] = [:]
     private var handFilters: [Side: [HandJoint: OneEuroFilter]] = [:]
@@ -73,8 +74,9 @@ final class TrackingEngine {
             history.append(image, index: index)
         }
         bodyDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(bodies: $0, index: index, time: time, aspect: aspect) }
-        handDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(hands: $0, index: index, aspect: aspect) }
+        handDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(hands: $0, index: index, time: time, aspect: aspect) }
         if time - lastBodyTime > 1.2 { body = nil }
+        if time - lastHandTime > 1.2 { hands = [:] }
         publish(time: time, aspect: aspect)
     }
 
@@ -90,16 +92,17 @@ final class TrackingEngine {
             .filter { $0.0.point(.neck) != nil || $0.0.point(.nose) != nil }
         guard let best = candidates.max(by: { $0.1 < $1.1 })?.0 else {
             bodyMisses += 1
-            if bodyMisses >= 2 { body = nil; hands = [:]; bodyFilters = [:]; handFilters = [:] }
+            if bodyMisses >= 2 { body = nil; bodyFilters = [:] }
             return
         }
         bodyMisses = 0; lastBodyTime = time
         body = history.catchUp(best, from: index)
     }
 
-    private func received(hands found: [(pose: HandPose, guess: Side?)], index: Int, aspect: CGFloat) {
+    private func received(hands found: [(pose: HandPose, guess: Side?)], index: Int, time: Double, aspect: CGFloat) {
+        lastHandTime = time
         let current = found.map { (pose: history.catchUp($0.pose, from: index), guess: $0.guess) }
-        let assigned = assignHands(current, body: body, aspect: aspect)
+        let assigned = assignHands(current, body: body, previous: hands, aspect: aspect)
         for side in Side.allCases {
             if let pose = assigned[side] { hands[side] = pose; handMisses[side] = 0 } else {
                 handMisses[side, default: 0] += 1
@@ -112,16 +115,26 @@ final class TrackingEngine {
     private func publish(time: Double, aspect: CGFloat) {
         frameTimes.append(time); frameTimes.removeAll { time - $0 > 1 }
         var s = TrackingSnapshot(time: time, aspect: aspect)
-        // The body model's wrist, or the hand model's when the body model isn't sure.
-        func wrist(_ side: Side) -> CGPoint? { body?.point(.wrist(side)) ?? hands[side]?.point(.wrist) }
-        let c = interpreter.calibration
+        // The hand model comes first: up close, the arms are often outside the picture.
+        var sourceChanged = false
+        func wrist(_ side: Side) -> CGPoint? {
+            let fromHand = hands[side]?.point(.wrist)
+            guard let p = fromHand ?? body?.point(.wrist(side)) else { return nil }
+            if let old = wristSource[side], old != (fromHand != nil) { sourceChanged = true }
+            wristSource[side] = fromHand != nil
+            return p
+        }
+        let c = interpreter.calibration, bowHand = wrist(c.bowSide), stringHand = wrist(c.stringSide)
+        let bothHandsSeen = Side.allCases.allSatisfy { hands[$0] != nil && handMisses[$0] == 0 }
         if var active = session {
-            active.update(time: time, body: body, aspect: aspect)
+            let bowSide = active.result.bowSide
+            active.update(time: time, bowHand: wrist(bowSide), stringHand: wrist(bowSide.other), aspect: aspect)
             s.calibrationStep = active.step; s.calibrationProgress = active.progress
             if active.step == .done { s.finishedCalibration = active.result; interpreter.calibration = active.result; session = nil } else { session = active }
         } else {
-            s.archery = interpreter.update(.init(time: time, bowHand: wrist(c.bowSide), stringHand: wrist(c.stringSide),
-                                                 fingers: fingers, bodyVisible: body != nil && bodyMisses == 0, aspect: aspect))
+            s.archery = interpreter.update(.init(time: time, bowHand: bowHand, stringHand: stringHand,
+                                                 fingers: fingers, bodyVisible: bothHandsSeen || (body != nil && bodyMisses == 0),
+                                                 aspect: aspect, sourceChanged: sourceChanged))
         }
         fingers = nil
         s.body = body

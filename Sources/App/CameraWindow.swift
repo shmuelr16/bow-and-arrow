@@ -130,7 +130,7 @@ struct CameraWindow: View {
         return HStack(spacing: 8) {
             Text(!s.visionReady ? "PREPARING" : calibrating ? "CALIBRATING" : s.archery.state.label).foregroundStyle(.black).padding(.horizontal, 6).padding(.vertical, 2)
                 .background(calibrating ? .cyan : s.archery.state.color, in: .rect(cornerRadius: 4))
-            Text(s.body.map { "BODY \(Int($0.confidence * 100))%" } ?? "NO BODY").foregroundStyle(s.body == nil ? .gray : .detect)
+            Text(s.body.map { "BODY \(Int($0.confidence * 100))%" } ?? "HANDS \(s.hands.count)/2").foregroundStyle(s.body == nil && s.hands.isEmpty ? .gray : .detect)
             Spacer(minLength: 0)
             Text("\(Int(s.cameraFPS.rounded())) FPS").foregroundStyle(.white)
             Text("VISION \(Int(s.visionFPS.rounded()))/s").foregroundStyle(.white.opacity(0.6))

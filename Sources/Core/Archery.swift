@@ -21,9 +21,11 @@ struct ArcheryInput {
     var stringHand: CGPoint?
     /// Set only on the frame a new finger detection arrives.
     var fingers: FingerReading?
-    /// False as soon as one Vision result comes back without a body.
+    /// False as soon as one Vision result comes back without the player.
     var bodyVisible: Bool
     var aspect: CGFloat
+    /// The hand position now comes from a different detector, so a jump in it is not a real movement.
+    var sourceChanged = false
 }
 
 struct ArcheryOutput: Equatable {
@@ -47,7 +49,7 @@ struct ArcheryInterpreter {
     private var history: [(time: Double, reach: Double)] = []
     private var settledSince: Double?, settledReach: Double?
     private var gripSeen = false, openReadings = 0
-    private var releasedAt = 0.0, needsRearm = false
+    private var releasedAt = 0.0, needsRearm = false, lastReach = 0.0
 
     init(calibration: Calibration) { self.calibration = calibration }
 
@@ -64,7 +66,8 @@ struct ArcheryInterpreter {
             // Ride out a short gap without moving or firing, then pause.
             if let seen = lastSeen, input.time - seen < 0.4 { openReadings = 0; settledSince = nil; settledReach = nil; return output }
             state = lastSeen == nil ? .searching : .paused
-            endDraw(); needsRearm = true
+            // Hands held close can hide each other. That gap alone doesn't need a new start.
+            endDraw(); if lastReach > 0.35 { needsRearm = true }
             output.state = state; output.draw = 0
             return output
         }
@@ -73,6 +76,8 @@ struct ArcheryInterpreter {
         let span = max(calibration.fullDistance - calibration.restDistance, 0.05)
         /// 0 at rest, 1 at full draw, and beyond 1 when pulled further.
         let reach = (Double(bow.distance(to: string, aspect: input.aspect)) - calibration.restDistance) / span
+        lastReach = reach
+        if input.sourceChanged { history = []; settledSince = nil; settledReach = nil }
         output.aim = CGPoint(x: min(max((bow.x - calibration.aimCenterX) * input.aspect * 2.6, -1), 1),
                              y: min(max((bow.y - calibration.aimCenterY) * 2.6, -1), 1))
         if state == .searching || state == .paused { state = .aiming }
@@ -122,41 +127,40 @@ struct ArcheryInterpreter {
     }
 }
 
-enum CalibrationStep: Int { case standInView, handsTogether, fullDraw, done }
+enum CalibrationStep: Int { case showHands, handsClose, fullDraw, done }
 
-/// Walks the player through three poses. Each is accepted after being held still.
+/// Walks the player through three poses, using only the two hands. Each is accepted after being held still.
 struct CalibrationSession {
-    private(set) var step: CalibrationStep = .standInView
+    private(set) var step: CalibrationStep = .showHands
     private(set) var progress = 0.0
     private(set) var result: Calibration
-    private var shoulderWidth = 0.0
-    private var samples: [(time: Double, bow: CGPoint, distance: Double, shoulders: Double)] = []
-    static let holdTime = 1.2
+    private var apart = 0.0
+    private var samples: [(time: Double, bow: CGPoint, distance: Double)] = []
+    static let holdTime = 1.0
 
     init(isRightHanded: Bool) { result = Calibration(isRightHanded: isRightHanded) }
 
-    mutating func update(time: Double, body: BodyPose?, aspect: CGFloat) {
+    mutating func update(time: Double, bowHand: CGPoint?, stringHand: CGPoint?, aspect: CGFloat) {
         guard step != .done else { return }
-        guard let body, let bow = body.point(.wrist(result.bowSide)), let string = body.point(.wrist(result.stringSide)),
-              let l = body.point(.leftShoulder), let r = body.point(.rightShoulder) else { samples = []; progress = 0; return }
+        guard let bow = bowHand, let string = stringHand else { samples = []; progress = 0; return }
         let d = Double(bow.distance(to: string, aspect: aspect))
         let poseOK: Bool
         switch step {
-        case .standInView: poseOK = true
-        case .handsTogether: poseOK = d < max(shoulderWidth * 1.0, 0.1)
-        case .fullDraw: poseOK = d > result.restDistance + max(shoulderWidth * 0.35, 0.08)
+        case .showHands: poseOK = d > 0.25
+        case .handsClose: poseOK = d < apart * 0.7
+        case .fullDraw: poseOK = d > result.restDistance + 0.12
         case .done: poseOK = false
         }
-        samples.append((time, bow, d, Double(l.distance(to: r, aspect: aspect))))
+        samples.append((time, bow, d))
         samples.removeAll { time - $0.time > Self.holdTime + 0.1 }
         let ds = samples.map(\.distance)
-        guard poseOK, ds.max()! - ds.min()! < 0.07 else { samples = Array(samples.suffix(1)); progress = 0; return }
+        guard poseOK, ds.max()! - ds.min()! < 0.09 else { samples = Array(samples.suffix(1)); progress = 0; return }
         progress = min((time - samples[0].time) / Self.holdTime, 1)
         guard progress >= 1 else { return }
         let mid = samples.count / 2, distance = ds.sorted()[mid]
         switch step {
-        case .standInView: shoulderWidth = samples.map(\.shoulders).sorted()[mid]; step = .handsTogether
-        case .handsTogether: result.restDistance = distance; step = .fullDraw
+        case .showHands: apart = distance; step = .handsClose
+        case .handsClose: result.restDistance = distance; step = .fullDraw
         case .fullDraw:
             result.fullDistance = distance
             result.aimCenterX = Double(samples.map(\.bow.x).sorted()[mid])

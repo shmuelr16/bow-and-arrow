@@ -90,8 +90,9 @@ extension Pose where Joint == HandJoint {
     }
 }
 
-/// Decides which detected hand belongs to which wrist. Distance is more reliable than Vision's left/right guess.
-func assignHands(_ hands: [(pose: HandPose, guess: Side?)], body: BodyPose?, aspect: CGFloat) -> [Side: HandPose] {
+/// Decides which detected hand is which. Works without a body, for players sitting close to the camera.
+/// Best evidence first: the body's wrist, where that hand was a moment ago, then Vision's left/right guess.
+func assignHands(_ hands: [(pose: HandPose, guess: Side?)], body: BodyPose?, previous: [Side: HandPose] = [:], aspect: CGFloat) -> [Side: HandPose] {
     var pairs: [(side: Side, index: Int, cost: CGFloat)] = []
     for (i, hand) in hands.enumerated() {
         guard let wrist = hand.pose.joints[.wrist]?.position else { continue }
@@ -99,7 +100,10 @@ func assignHands(_ hands: [(pose: HandPose, guess: Side?)], body: BodyPose?, asp
             if let bodyWrist = body?.point(.wrist(side)) {
                 let d = wrist.distance(to: bodyWrist, aspect: aspect)
                 if d < 0.2 { pairs.append((side, i, d)) }
-            } else if hand.guess == side { pairs.append((side, i, 0.2)) }
+            } else if let old = previous[side]?.joints[.wrist]?.position {
+                let d = wrist.distance(to: old, aspect: aspect)
+                if d < 0.3 { pairs.append((side, i, 0.2 + d)) }
+            } else if hand.guess == side { pairs.append((side, i, 0.6)) }
         }
     }
     var result: [Side: HandPose] = [:], used = Set<Int>()
@@ -107,5 +111,8 @@ func assignHands(_ hands: [(pose: HandPose, guess: Side?)], body: BodyPose?, asp
         result[p.side] = hands[p.index].pose
         used.insert(p.index)
     }
+    // Vision sometimes calls both hands "left". With one clear match, the other hand is the other side.
+    if hands.count == 2, result.count == 1, let side = result.keys.first, body?.point(.wrist(side.other)) == nil,
+       let rest = hands.indices.first(where: { !used.contains($0) }) { result[side.other] = hands[rest].pose }
     return result
 }

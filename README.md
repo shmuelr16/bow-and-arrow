@@ -8,6 +8,8 @@ A 3D archery game for Mac that you control with your body, through the computer'
 - Pull the other hand back to your cheek: the string tightens and the power goes up.
 - Release (open your fingers, or pull back sharply): the arrow flies.
 
+You can play sitting at a laptop: the camera only needs to see both hands.
+
 ## Detection view
 
 A camera window in the corner shows what the computer sees: the live mirrored image, a green box around the body, a small box around each hand, skeleton lines, a dot on every joint, and a scan line. One button expands it to full screen and one hides it.

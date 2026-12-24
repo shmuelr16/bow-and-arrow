@@ -101,15 +101,11 @@ final class ArcheryTests: XCTestCase {
     func testCalibrationMeasuresBothPosesForBothHands() {
         for right in [true, false] {
             var s = CalibrationSession(isRightHanded: right), t = 0.0
-            let bowSide = s.result.bowSide
-            func body(_ d: Double) -> BodyPose {
-                func p(_ x: Double, _ y: Double) -> TrackedPoint { .init(position: CGPoint(x: x, y: y), confidence: 0.9) }
-                return BodyPose(joints: [.leftShoulder: p(0.4, 0.4), .rightShoulder: p(0.6, 0.4),
-                                         .wrist(bowSide): p(0.5, 0.5), .wrist(bowSide.other): p(0.5 + d, 0.5)])
+            func hold(_ d: Double) {
+                for _ in 0..<45 { s.update(time: t, bowHand: CGPoint(x: 0.4, y: 0.5), stringHand: CGPoint(x: 0.4 + d, y: 0.5), aspect: 1); t += 1.0 / 30 }
             }
-            func hold(_ d: Double) { for _ in 0..<45 { s.update(time: t, body: body(d), aspect: 1); t += 1.0 / 30 } }
-            hold(0.3); XCTAssertEqual(s.step, .handsTogether)
-            hold(0.4); XCTAssertEqual(s.step, .handsTogether, "hands apart must not count as together")
+            hold(0.4); XCTAssertEqual(s.step, .handsClose)
+            hold(0.5); XCTAssertEqual(s.step, .handsClose, "hands apart must not count as close")
             hold(0.05); XCTAssertEqual(s.step, .fullDraw)
             hold(0.4); XCTAssertEqual(s.step, .done)
             XCTAssertEqual(s.result.restDistance, 0.05, accuracy: 0.01); XCTAssertEqual(s.result.fullDistance, 0.4, accuracy: 0.01)
@@ -119,5 +115,28 @@ final class ArcheryTests: XCTestCase {
         let b = BodyPose(joints: [.neck: .init(position: .zero, confidence: 0.8), .nose: .init(position: .zero, confidence: 0.6),
                                   .root: .init(position: .zero, confidence: 0.1)])
         XCTAssertEqual(b.confidence, 0.7, accuracy: 0.001)
+    }
+
+    func at(_ x: CGFloat) -> HandPose { HandPose(joints: [.wrist: .init(position: CGPoint(x: x, y: 0.5), confidence: 0.9)]) }
+    func testSeatedHandsWorkWithoutABody() {
+        let same = assignHands([(at(0.3), .left), (at(0.7), .left)], body: nil, aspect: 1)
+        XCTAssertEqual(same.count, 2, "both hands guessed as left must still give two hands")
+        let kept = assignHands([(at(0.32), .right), (at(0.68), .left)], body: nil, previous: [.left: at(0.3), .right: at(0.7)], aspect: 1)
+        XCTAssertEqual(kept[.left]!.joints[.wrist]!.position.x, 0.32, "a hand keeps its side when the guess flips")
+    }
+    func testHidingCloseHandsDoesNotNeedANewStart() {
+        var r = rig(); r.hold(0, 0.3)
+        for _ in 0..<20 { r.step(nil) }
+        XCTAssertEqual(r.last.state, .paused)
+        r.step(0.1); r.move(0.3, 0.7, seconds: 0.4)
+        XCTAssertEqual(r.last.state, .drawing); XCTAssertTrue(r.shots.isEmpty)
+    }
+    func testDetectorSwitchIsNotASharpPull() {
+        var r = rig(); r.hold(0, 0.3); r.move(0, 0.6, seconds: 0.8); r.hold(0.6, 0.6)
+        let c = cal, x = c.aimCenterX - (c.restDistance + 0.85 * 0.4)
+        for i in 0..<20 {
+            let o = r.it.update(.init(time: r.t, bowHand: CGPoint(x: c.aimCenterX, y: c.aimCenterY), stringHand: CGPoint(x: x, y: c.aimCenterY), fingers: nil, bodyVisible: true, aspect: 1, sourceChanged: i == 0))
+            XCTAssertNil(o.shotPower); r.t += 1.0 / 30
+        }
     }
 }

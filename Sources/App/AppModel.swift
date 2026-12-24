@@ -18,7 +18,7 @@ import Observation
     @ObservationIgnored private(set) var camera: CameraSource!
     @ObservationIgnored private var activity: NSObjectProtocol?
     @ObservationIgnored private var enteredFullScreen = false
-    @ObservationIgnored private static let key = "calibration"
+    @ObservationIgnored private static let key = "calibration.hands"
     #if DEBUG
     @ObservationIgnored private(set) var still: StillImageSource?
     #endif
