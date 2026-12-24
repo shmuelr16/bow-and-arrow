@@ -8,13 +8,14 @@ final class ArcheryTests: XCTestCase {
         var at = CGPoint(x: 0.5, y: 0.5), sway = CGPoint.zero, noise = 0.0, fingerNoise = 0.0, seed: UInt64 = 7
         mutating func random() -> Double { seed = seed &* 6364136223846793005 &+ 1442695040888963407; return Double(seed >> 33) / Double(1 << 31) * 2 - 1 }
         var bowOpenness: Double? = 0.1, bowVisible = true, stringVisible = true, playerVisible = true, help = false, key = false
+        var targets = [AimTarget(id: 0, aim: .zero)]
         /// `openness` is the string hand's; `visible` covers both hands.
         mutating func step(_ openness: Double?, visible: Bool = true) {
             let p = CGPoint(x: at.x + sway.x + random() * noise, y: at.y + sway.y + random() * noise), q = CGPoint(x: 0.8 + sway.x, y: 0.5 + sway.y)
             func reading(_ o: Double?, _ seen: Bool) -> FingerReading? { frame % 5 == 0 && seen ? o.map { FingerReading(openness: $0 + random() * fingerNoise, confidence: 0.7) } : nil }
             let bow = visible && bowVisible, string = visible && stringVisible
             last = it.update(.init(time: t, bowHand: bow ? p : nil, stringHand: string ? q : nil, bowFingers: reading(bowOpenness, bow), stringFingers: reading(openness, string),
-                                   torso: visible || playerVisible ? CGPoint(x: 0.5 + sway.x, y: 0.7 + sway.y) : nil, playerVisible: playerVisible, aspect: 1, target: help ? .zero : nil, key: key))
+                                   torso: visible || playerVisible ? CGPoint(x: 0.5 + sway.x, y: 0.7 + sway.y) : nil, playerVisible: playerVisible, aspect: 1, targets: help ? targets : [], key: key))
             if let p = last.shotPower { shots.append(p) }
             if states.last != last.state { states.append(last.state) }
             t += 1.0 / 30; frame += 1
@@ -115,6 +116,18 @@ final class ArcheryTests: XCTestCase {
         r.bowOpenness = fist; r.show(nil, 1.4); XCTAssertEqual(r.last.state, .drawing)
         r.bowOpenness = open; r.show(nil, 1); XCTAssertEqual(r.shots.count, 1)
     }
+    func testPointingChoosesAmongTargets() {
+        var r = Rig(); r.help = true; r.targets = [AimTarget(id: 1, aim: CGPoint(x: -0.6, y: 0)), AimTarget(id: 2, aim: .zero), AimTarget(id: 3, aim: CGPoint(x: 0.6, y: 0))]
+        r.show(open, 2); XCTAssertEqual(r.last.target, 2)
+        r.at.x += 0.27; r.show(open, 1.5); XCTAssertEqual(r.last.target, 3); XCTAssertEqual(r.last.aim.x, 0.6, accuracy: 0.06)
+        r.at.x -= 0.52; r.show(open, 1.5); XCTAssertEqual(r.last.target, 1)
+        r.show(fist, 1); r.at.x += 0.25; r.show(fist, 1); XCTAssertEqual(r.last.target, 1, "a drawn bow keeps its target")
+    }
+    func testAimFollowsAMovingTarget() {
+        var r = Rig(); r.help = true; r.show(open, 1.5); r.show(fist, 1.5); var worst = 0.0
+        for i in 0..<120 { r.targets[0].aim.x = 0.4 * sin(Double(i) * 0.03); r.step(fist); worst = max(worst, abs(r.last.aim.x - r.targets[0].aim.x)) }
+        XCTAssertLessThan(worst, 0.02)
+    }
     /// Tracking error as measured on a still picture (0.027 of the frame), plus sway and pointing only roughly.
     private func clumsyScores(help: Bool) -> [Int] {
         (0..<20).map { n in
@@ -128,7 +141,7 @@ final class ArcheryTests: XCTestCase {
             }
             guard let aim else { XCTFail("no shot"); return 0 }
             let d = Sight.turn(aim).act(V3(0, 0, -Flight.targetDistance)) - V3(0, 0, -Flight.targetDistance)
-            return Flight.score(length(SIMD2(d.x, d.y)))
+            return Flight.score(length(SIMD2(d.x, d.y)) / Flight.targetRadius)
         }
     }
     func testClumsyPlayerHitsTheTarget() {

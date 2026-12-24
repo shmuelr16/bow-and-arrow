@@ -41,14 +41,14 @@ final class RangeTests: XCTestCase {
     // MARK: Arrow
 
     private let target = V3(0, 1.55, -8.5)
-    private func fly(_ power: Float, at p: V3, dt: Float = 1 / 60) -> Flight { var f = Flight(from: V3(0.07, 1.44, -0.9), toward: p, power: power); for _ in 0..<600 where f.end == nil { f.step(dt, target: target) }; return f }
+    private func fly(_ power: Float, at p: V3, dt: Float = 1 / 60) -> Flight { var f = Flight(from: V3(0.07, 1.44, -0.9), toward: p, power: power); for _ in 0..<600 where f.end == nil { f.step(dt, marks: [Mark(id: 0, kind: .round, home: target, radius: 0.8)], time: 0) }; return f }
     func testFullPowerHitsWhereItAims() {
-        XCTAssertEqual(fly(1, at: target).end, .target(score: 10)); XCTAssertLessThan(distance(fly(1, at: target).position, target), 0.03)
+        XCTAssertEqual(fly(1, at: target).end, .target(id: 0, score: 10)); XCTAssertLessThan(distance(fly(1, at: target).position, target), 0.03)
     }
     func testWeakShotDropsLower() { XCTAssertLessThan(fly(0.3, at: target).position.y, fly(1, at: target).position.y - 0.1) }
     func testMissing() { XCTAssertEqual(fly(1, at: target + V3(1.2, 0, 0)).end, .missed); XCTAssertEqual(fly(1, at: target - V3(0, 1.2, 0)).end, .missed) }
     func testSlowFramesDoNotChangeTheHit() { XCTAssertLessThan(distance(fly(0.7, at: target, dt: 1 / 12).position, fly(0.7, at: target, dt: 1 / 120).position), 0.02) }
-    func testRings() { XCTAssertEqual([0, 0.07, 0.09, 0.79, 0.81].map { Flight.score($0) }, [10, 10, 9, 1, 0]) }
+    func testRings() { XCTAssertEqual([0, 0.09, 0.11, 0.99, 1.01].map { Flight.score($0) }, [10, 10, 9, 1, 0]) }
 
     // MARK: Sight
 

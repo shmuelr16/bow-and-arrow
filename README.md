@@ -13,6 +13,16 @@ Sit at your Mac and raise both hands.
 - **Swap hands** changes which hand does what. If only one hand is in view for three seconds, it does both jobs.
 - The hands don't need to stay still or stay in view. The game waits for a hand that disappears, and never shoots because of it.
 
+## Game modes
+
+Choose a mode in the top right corner.
+
+- **Practice:** a target and two balloons, with no limits.
+- **60 seconds:** a moving target and balloons. The clock starts with your first draw and stops while the game is paused. The five best games are saved.
+- **Levels:** eight levels, each with a number of arrows and a score to reach. Later ones add moving targets, distance and wind. The game remembers how far you got.
+
+Rings score 1 to 10 and a balloon scores 5. With several targets, the ring settles on the one you point at and follows it. Aim help also allows for the movement and the wind. In Practice and Levels, the camera now and then flies along with a bullseye in slow motion.
+
 There is nothing to calibrate and no need to hold still. Or play with the trackpad: point, hold to draw, let go to shoot.
 
 ## The range
@@ -34,7 +44,7 @@ The label under the image shows:
 
 ## Technology
 
-A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, with RealityKit coming in stage 2. All motion detection runs on the computer. The camera image is never saved or sent anywhere, and the installed app is sandboxed without network access.
+A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and RealityKit. All motion detection runs on the computer. The camera image is never saved or sent anywhere, and the installed app is sandboxed without network access.
 
 - `Sources/Core`: tracking and archery rules, with no camera or interface code. Covered by `Tests`.
 - `Sources/App`: camera, Vision, and the interface.
@@ -50,5 +60,5 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, with Realit
 ## Status
 
 - [x] Stage 1: camera, detection view, and aim, draw and release detection
-- [ ] Stage 2: detailed hands, the bow, and shooting at one target
-- [ ] Stage 3: the forest, game modes, sounds and polish
+- [x] Stage 2: detailed hands, the bow, and shooting at one target
+- [ ] Stage 3: game modes, moving targets, wind and the follow camera are done; crafted props, a richer forest and polish are next

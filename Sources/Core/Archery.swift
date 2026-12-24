@@ -3,6 +3,8 @@ import Foundation
 
 enum ShotState: String { case searching, paused, aiming, drawing, released }
 
+struct AimTarget: Equatable { var id: Int, aim: CGPoint }
+
 struct ArcheryInput {
     var time: Double
     /// The hand that holds the bow, and the one that pulls the string. Nil while unseen.
@@ -16,8 +18,8 @@ struct ArcheryInput {
     /// The player is in the picture, even when the hands can't be made out.
     var playerVisible: Bool
     var aspect: CGFloat
-    /// The target the aim may settle on. Nil turns the help off.
-    var target: CGPoint? = .zero
+    /// The targets the aim may settle on. None turns the help off.
+    var targets: [AimTarget] = [AimTarget(id: 0, aim: .zero)]
     /// The space bar, held down. Draws like a fist does.
     var key = false
 }
@@ -34,8 +36,9 @@ struct ArcheryOutput: Equatable {
     var shotPower: Double?
     /// Only one hand has been in view for a while, so it does everything.
     var oneHanded = false
-    /// The aim has settled on the target.
-    var locked = false
+    /// The target the aim has settled on.
+    var target: Int?
+    var locked: Bool { target != nil }
 }
 
 /// Tells fist from open hand. Between the two nothing changes, which keeps the game calm.
@@ -77,7 +80,7 @@ struct ArcheryInterpreter {
     private var torso: CGPoint?, torsoAtCenter: CGPoint?
     private var aimsWithString = false, shift = CGPoint.zero
     private var held: CGPoint?, raw = CGPoint.zero, raws: [(time: Double, aim: CGPoint)] = []
-    private var pull = 0.0, lastTime = 0.0
+    private var pull = 0.0, settled = CGPoint.zero, lastTime = 0.0
 
     mutating func update(_ input: ArcheryInput) -> ArcheryOutput {
         let time = input.time, dt = min(max(time - lastTime, 0), 0.1); lastTime = time
@@ -87,7 +90,7 @@ struct ArcheryInterpreter {
         if anyHand || (input.playerVisible && output.state != .searching && output.state != .paused) { lastPlayer = time }
         guard anyHand || (lastPlayer.map { time - $0 < Self.gracePeriod } ?? false) else {
             output.state = lastPlayer == nil ? .searching : .paused
-            output.draw = 0; output.ready = false; output.locked = false; endDraw()
+            output.draw = 0; output.ready = false; output.target = nil; endDraw()
             center = nil; centerStart = nil; centerSamples = []; held = nil; raws = []; raw = .zero; shift = .zero; pull = 0
             return output
         }
@@ -138,12 +141,17 @@ struct ArcheryInterpreter {
     /// Camera tracking wanders by most of a target's width even when the hand is still, so nobody can aim finely
     /// with it. Pointing roughly at a target is enough: the aim settles on it, and stays until clearly moved away.
     private mutating func settle(_ input: ArcheryInput, _ dt: Double) {
-        guard let target = input.target else { output.locked = false; pull = 0; output.aim = raw; return }
-        let far = hypot(raw.x - target.x, raw.y - target.y)
-        output.locked = center != nil && far < (output.locked ? 0.95 : 0.65)
-        let goal = output.locked ? (output.state == .drawing ? 1 : 0.85) : 0
+        func far(_ t: AimTarget) -> Double { hypot(raw.x - t.aim.x, raw.y - t.aim.y) }
+        let nearest = input.targets.min { far($0) < far($1) }, kept = input.targets.first { $0.id == output.target && far($0) < 0.95 }
+        var chosen = nearest.flatMap { far($0) < 0.65 ? $0 : nil }
+        // Stay with a target until another is clearly the one meant. Never change it with the bow drawn.
+        if let k = kept, let n = nearest, output.state == .drawing || far(n) > 0.6 * far(k) - 0.02 { chosen = k }
+        if center == nil { chosen = nil }
+        output.target = chosen?.id
+        if let c = chosen { settled = c.aim }
+        let goal = chosen == nil ? 0 : output.state == .drawing ? 1 : 0.85
         pull += (goal - pull) * (1 - exp(-dt / 0.25))
-        output.aim = CGPoint(x: raw.x + (target.x - raw.x) * pull, y: raw.y + (target.y - raw.y) * pull)
+        output.aim = CGPoint(x: raw.x + (settled.x - raw.x) * pull, y: raw.y + (settled.y - raw.y) * pull)
     }
 
     private mutating func updateAim(_ input: ArcheryInput, _ dt: Double) {
@@ -176,7 +184,9 @@ struct ArcheryInterpreter {
             if d > leash { let k = (d - leash) / d; held = CGPoint(x: h.x + (p.x - h.x) * k, y: h.y + (p.y - h.y) * k) }
         } else { held = p }
         let h = held!
-        if output.locked, output.state == .aiming, let t = input.target {
+        // Only with a single target: among several, the hand's place says which one is meant.
+        if input.targets.count == 1, output.target == input.targets[0].id, output.state == .aiming {
+            let t = input.targets[0].aim
             // While locked, the place where the hand is comfortable slowly becomes the place that means "this target".
             let k = dt / 5, wide = Self.offset(for: t.x) / input.aspect, high = Self.offset(for: t.y)
             middle.x += (h.x - wide - middle.x) * k; middle.y += (h.y - high - middle.y) * k

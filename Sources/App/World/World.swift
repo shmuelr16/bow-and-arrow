@@ -9,7 +9,13 @@ import simd
     init() throws { view = try StageView(size: NSSize(width: 1200, height: 750)) }
     /// What the controls say now, with the aim already helped toward the target.
     var input: () -> (state: ArcheryOutput, aim: CGPoint) = { (ArcheryOutput(state: .aiming), .zero) }
-    var onLand: (Int) -> Void = { _ in }
+    var onLand: (Int) -> Void = { _ in }, onPop: () -> Void = {}
+    /// Where the targets are now, for the aim to settle on.
+    var onTargets: ([AimTarget]) -> Void = { _ in }, onBoard: (Game.Board) -> Void = { _ in }
+    private(set) var game = Game(.practice)
+    private var board: Game.Board?, props: [Int: Entity] = [:], supports: [Entity] = [], scraps: [(entity: Entity, velocity: V3, age: Float)] = []
+    /// The arrow the camera flies along with, and how fast time runs.
+    private var followed: Entity?, watchUntil: Float = 0, pace: Float = 1, lastFollow: Float = -100
     private(set) var ready = false, framesPerSecond = 0.0
 
     static let eye = V3(0, 1.55, 0), target = eye + V3(0, 0, -Flight.targetDistance)
@@ -41,18 +47,52 @@ import simd
             let skin = try HandEntity.material(hands.textures)
             bowHand = try HandEntity(mesh: hands.mesh, material: skin, mirrored: true); stringHand = try HandEntity(mesh: hands.mesh, material: skin, mirrored: false)
             rig.addChild(bowHand.entity); rig.addChild(stringHand.entity)
-            placeBowHand(); sounds = Sounds(); ready = true
+            placeBowHand(); sounds = Sounds(); ready = true; play(game)
             view.onFrame = { [weak self] in self?.tick($0) }
         } catch { NSLog("The 3D range could not be built: %@", "\(error)") }
     }
 
-    func shoot(power: Double, aim: CGPoint) {
-        guard ready, let arrow = try? ArrowModel.make() else { return }
+    /// Clears the range and starts a game.
+    func play(_ new: Game) {
+        game = new; guard ready else { return }
+        (Array(props.values) + supports + stuck + flying.map(\.entity) + scraps.map(\.entity)).forEach { $0.removeFromParent() }
+        props = [:]; stuck = []; flying = []; scraps = []; endFollowing()
+        supports = game.marks.compactMap(Props.support); supports.forEach { root.addChild($0) }
+        showMarks()
+    }
+    private func showMarks() {
+        for m in game.marks {
+            if props[m.id] == nil, let e = try? Props.make(m) { props[m.id] = e; root.addChild(e) }
+            props[m.id]?.position = m.place(at: game.time)
+        }
+        for id in props.keys where !game.marks.contains(where: { $0.id == id }) { props.removeValue(forKey: id)?.removeFromParent() }
+        onTargets(game.outcome == nil ? game.marks.map { AimTarget(id: $0.id, aim: Sight.aim(toward: $0.place(at: game.time), eye: Self.eye)) } : [])
+        if board != game.board { board = game.board; onBoard(game.board) }
+    }
+
+    /// The mark that is meant: the one the aim settled on, or the one under the pointer.
+    private func meant(_ aim: CGPoint, _ id: Int?) -> Mark? {
+        if let m = game.marks.first(where: { $0.id == id }) { return m }
+        let d = Sight.turn(aim).act(V3(0, 0, -1))
+        return game.marks.filter { let c = $0.place(at: game.time) - Self.eye; return length(cross(d, c)) < $0.radius * 1.3 }.min { $0.home.z > $1.home.z }
+    }
+
+    func shoot(power: Double, aim: CGPoint, target: Int? = nil) {
+        guard ready, game.canShoot, followed == nil, let arrow = try? ArrowModel.make() else { return }
         self.aim = aim; turn(); shotDraw = max(draw, Float(power)); sinceShot = 0
-        let from = nocked.transformMatrix(relativeTo: nil).columns.3, point = Self.eye + Sight.turn(aim).act(V3(0, 0, -Flight.targetDistance))
+        let from = nocked.transformMatrix(relativeTo: nil).columns.3, look = Sight.turn(aim).act(V3(0, 0, -1)), mark = meant(aim, target)
+        var point = Self.eye + look * ((mark?.home.z ?? -Flight.targetDistance) / look.z)
         // The flight follows the arrow's tip, so it stops where the point goes in.
         let start = V3(from.x, from.y, from.z) + normalize(point - V3(from.x, from.y, from.z)) * ArrowModel.length
-        root.addChild(arrow); flying.append((arrow, Flight(from: start, toward: point, power: Float(power)))); sounds?.release(Float(power))
+        if let mark {
+            // The arrow needs a moment to get there, so it's sent to where the target will be.
+            let t = Flight.duration(start, point); point += mark.place(at: game.time + t) - mark.place(at: game.time)
+            if target != nil { point.x -= 0.5 * game.wind * t * t }     // Aim help allows for the wind too.
+        }
+        let flight = Flight(from: start, toward: point, power: Float(power), wind: game.wind)
+        root.addChild(arrow); flying.append((arrow, flight)); game.shoot(); sounds?.release(Float(power))
+        // Now and then the camera flies along to a bullseye.
+        if game.mode != .sixty, time - lastFollow > 20, case .target(_, 10)? = flight.foretold(marks: game.marks, time: game.time) { followed = arrow; lastFollow = time; watchUntil = .infinity }
     }
 
     #if DEBUG
@@ -64,16 +104,29 @@ import simd
 
     private func turn() { head.orientation = Sight.turn(aim, Sight.follow); rig.orientation = Sight.turn(aim) }
 
-    func tick(_ dt: Float) {
-        time += dt; sinceShot += dt
+    private func endFollowing() { followed = nil; camera.transform = .identity }
+    private func follow(_ dt: Float) {
+        pace += ((followed != nil && watchUntil == .infinity ? 0.16 : 1) - pace) * (1 - exp(-dt * 12))
+        guard let arrow = followed else { return }
+        if time > watchUntil || arrow.parent == nil { endFollowing(); return }
+        let p = arrow.position(relativeTo: nil), tip = V3(p.x, p.y, p.z - ArrowModel.length)
+        let from = p + (watchUntil == .infinity ? V3(0.20, 0.16, 0.55) : V3(0.75, 0.30, 0.75)), old = camera.position(relativeTo: nil)
+        camera.look(at: tip, from: simd_mix(old, from, V3(repeating: 1 - exp(-dt * 9))), relativeTo: nil)
+    }
+
+    func tick(_ real: Float) {
+        follow(real)
+        let dt = real * pace; time += dt; sinceShot += dt
         #if DEBUG
         if Int(time / 5) != Int((time - dt) / 5) { NSLog("RANGE %.0f fps, sharpness %.2f", framesPerSecond, view.sharpness) }
         frames += 1; let began = CACurrentMediaTime(); defer { tickCost += 0.05 * (CACurrentMediaTime() - began - tickCost) }
         #endif
-        if dt > 0 { framesPerSecond += 0.05 * (1 / Double(dt) - framesPerSecond) }
+        if real > 0 { framesPerSecond += 0.05 * (1 / Double(real) - framesPerSecond) }
         let (state, goal) = input()
         let k = CGFloat(1 - exp(-dt * 14)); aim.x += (goal.x - aim.x) * k; aim.y += (goal.y - aim.y) * k; turn()
-        let drawing = state.state == .drawing
+        let drawing = state.state == .drawing, clock = game.time
+        if drawing { game.begin() }
+        game.tick(dt, paused: state.state == .paused || state.state == .searching)
         if drawing != wasDrawing { wasDrawing = drawing; if drawing { sounds?.draw() } else if sinceShot > 0.3 { sounds?.stopDraw() } }
 
         // The string: follows the hand while drawing, swings after a shot.
@@ -88,17 +141,35 @@ import simd
         placeStringHand(loaded: loaded, swing: swing)
 
         for i in flying.indices {
-            flying[i].flight.step(dt, target: Self.target)
+            let before = flying[i].flight.popped.count
+            flying[i].flight.step(dt, marks: game.marks, time: clock)
+            for id in flying[i].flight.popped.dropFirst(before) { burst(id) }
             let f = flying[i].flight, e = flying[i].entity, d = normalize(f.velocity)
             e.look(at: f.position, from: f.position - d * (ArrowModel.length - (f.end == nil ? 0 : 0.09)), relativeTo: nil)
             // At its true size an arrow in the target would be one dot wide, so it gets thicker as it flies away.
             let thick = 1 + 5.5 * min(max(-f.position.z - 1, 0) / Flight.targetDistance, 1); e.scale = V3(thick, thick, 1)
             if let end = f.end {
-                if case .target(let score) = end { onLand(score); sounds?.land(onTarget: true) } else { onLand(0); sounds?.land(onTarget: false) }
+                if case .target(let id, let score) = end {
+                    game.land(score: score); onLand(score); sounds?.land(onTarget: true)
+                    if let holder = props[id] { holder.position = game.marks.first { $0.id == id }!.place(at: clock + dt); e.setParent(holder, preservingWorldTransform: true) }
+                } else { game.land(score: 0); if f.popped.isEmpty { onLand(0) }; sounds?.land(onTarget: false) }
+                if e === followed { watchUntil = time + 1.1 }
                 stuck.append(e); if stuck.count > 14 { stuck.removeFirst().removeFromParent() }
             }
         }
         flying.removeAll { $0.flight.end != nil }
+        for i in scraps.indices { scraps[i].age += dt; scraps[i].velocity.y -= 5 * dt; scraps[i].velocity *= 1 - 2 * dt; scraps[i].entity.position += scraps[i].velocity * dt; scraps[i].entity.orientation *= simd_quatf(angle: dt * 9, axis: normalize(V3(1, Float(i % 3), 0.5))) }
+        scraps.removeAll { if $0.age > 0.9 { $0.entity.removeFromParent(); return true }; return false }
+        showMarks()
+    }
+
+    private func burst(_ id: Int) {
+        guard let m = game.marks.first(where: { $0.id == id }) else { return }
+        let c = m.place(at: game.time)
+        for (i, e) in Props.scraps(m).enumerated() {
+            let a = Float(i) * 2.4, v = V3(cos(a), sin(a * 1.7), sin(a)); e.position = c + v * m.radius * 0.7; root.addChild(e); scraps.append((e, v * 2.2, 0))
+        }
+        game.pop(id); sounds?.pop(); onPop()
     }
 
     // MARK: Hands on the bow

@@ -2,8 +2,8 @@ import AVFoundation
 
 /// Every sound is made from scratch in code; there are no recordings.
 final class Sounds {
-    private let engine = AVAudioEngine(), players = (0..<3).map { _ in AVAudioPlayerNode() }, format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
-    private var pull: AVAudioPCMBuffer!, loose: AVAudioPCMBuffer!, thunk: AVAudioPCMBuffer!, dirt: AVAudioPCMBuffer!
+    private let engine = AVAudioEngine(), players = (0..<4).map { _ in AVAudioPlayerNode() }, format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+    private var pull: AVAudioPCMBuffer!, loose: AVAudioPCMBuffer!, thunk: AVAudioPCMBuffer!, dirt: AVAudioPCMBuffer!, burst: AVAudioPCMBuffer!
 
     init() {
         for p in players { engine.attach(p); engine.connect(p, to: engine.mainMixerNode, format: format) }
@@ -28,6 +28,7 @@ final class Sounds {
             return sin(2 * .pi * (74 * x + 2.2 * (1 - exp(-x * 45)))) * exp(-x * 17) * 0.8 + low * exp(-x * 34) * 1.3 + sin(2 * .pi * 236 * x) * exp(-x * 28) * 0.22
         }
         dirt = make(0.3) { t, noise in low2 += 0.10 * (noise - low2); return low2 * exp(-Float(t) * 22) * 0.9 }
+        burst = make(0.16) { t, noise in let x = Float(t); return noise * exp(-x * 75) * 0.9 + sin(2 * .pi * (520 - 1400 * x) * x) * exp(-x * 42) * 0.5 }
         try? engine.start()
     }
     private func make(_ seconds: Double, _ f: (Double, Float) -> Float) -> AVAudioPCMBuffer {
@@ -43,5 +44,6 @@ final class Sounds {
     func draw() { play(0, pull, 0.7) }
     func stopDraw() { players[0].stop() }
     func release(_ power: Float) { stopDraw(); play(1, loose, 0.4 + 0.5 * power) }
+    func pop() { play(3, burst, 0.75) }
     func land(onTarget: Bool) { play(2, onTarget ? thunk : dirt, onTarget ? 0.85 : 0.5) }
 }

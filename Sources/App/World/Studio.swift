@@ -66,6 +66,21 @@ import RealityKit
             world.testRig.isEnabled = false; await measure("and no hands or bow")
             NSApp.terminate(nil); return
         }
+        if ProcessInfo.processInfo.environment["BOW_GAMES"] != nil {
+            world.onPop = { NSLog("STUDIO popped") }; aim = .zero
+            for (n, g) in [("practice", Game(.practice)), ("sixty", Game(.sixty))] + Level.all.indices.map({ ("level\($0 + 1)", Game(.levels, level: $0)) }) {
+                world.play(g); await wait(0.8); await shot("\(folder)/g_\(n).png")
+                NSLog("STUDIO %@ %.0f fps", n, world.framesPerSecond)
+            }
+            world.play(Game(.practice)); await wait(0.3)
+            let b = world.game.marks[1]; aim = Sight.aim(toward: b.place(at: world.game.time), eye: World.eye)
+            world.shoot(power: 1, aim: aim, target: b.id); await wait(0.24); await shot("\(folder)/g_pop.png"); await wait(1.5)
+            aim = .zero; world.shoot(power: 1, aim: aim, target: 0); await wait(0.5); await shot("\(folder)/g_follow1.png"); await wait(1.2); await shot("\(folder)/g_follow2.png"); await wait(2.5); await shot("\(folder)/g_back.png")
+            world.play(Game(.levels, level: 5)); await wait(1)
+            for _ in 0..<5 { aim = Sight.aim(toward: world.game.marks[0].place(at: world.game.time), eye: World.eye); world.shoot(power: 1, aim: aim, target: 0); await wait(2.6) }
+            NSLog("STUDIO moving target in wind: %d points of 50", world.game.score); await shot("\(folder)/g_moving.png")
+            NSApp.terminate(nil); return
+        }
         await wait(2.5); await shot("\(folder)/1rest.png")
         state.state = .drawing; state.draw = 0.45; await wait(0.7); await shot("\(folder)/2half.png")
         state.draw = 1; aim = CGPoint(x: 0.02, y: 0.03); await wait(1.2); await shot("\(folder)/3full.png")

@@ -2,7 +2,7 @@ import AppKit
 import RealityKit
 import simd
 
-/// Ground, trees and a target. The full forest and the crafted props come in stage 3.
+/// Ground, trees and sky.
 @MainActor enum Scenery {
     static func build(into root: Entity) throws {
         let grass = Paint.image(1024, 1024) { u, v in
@@ -31,7 +31,6 @@ import simd
             let t = ModelEntity(mesh: pine, materials: [looks[band]]), s = 0.8 + random() * 0.7 + Float(band) * 0.15
             t.position = V3(sin(side) * far, 0, -cos(side) * far); t.scale = V3(s, s * (0.9 + random() * 0.35), s); t.orientation = simd_quatf(angle: random() * 6.28, axis: V3(0, 1, 0)); root.addChild(t)
         }
-        try target(into: root)
     }
 
     /// The painted sky on the inside of a ball that moves with the player's eyes but doesn't turn.
@@ -57,23 +56,5 @@ import simd
         cone(0, 0.16, 5, 0)
         for i in 0..<9 { let t = Float(i) / 8; cone(0.9 + t * 5.0, 1.65 * (1 - t) + 0.28, 1.35 - t * 0.35, 0.34) }
         m.smooth(); return m
-    }
-
-    /// A plain stand-in. The crafted target made with 3D Builds replaces it.
-    private static func target(into root: Entity) throws {
-        let c = World.target, r = Flight.targetRadius
-        let face = Paint.image(1024, 1024) { u, v in
-            let d = length(SIMD2(u - 0.5, v - 0.5)) * 2, ring = min(Int(d * 10), 9)
-            var k = [V3(0.93, 0.74, 0.22), V3(0.76, 0.20, 0.16), V3(0.20, 0.42, 0.62), V3(0.12, 0.12, 0.13), V3(0.90, 0.87, 0.80)][ring / 2]
-            if abs(d * 10 - (d * 10).rounded()) < 0.035 { k = ring / 2 == 3 ? V3(0.7, 0.7, 0.68) : k * 0.45 }
-            return k * (0.95 + 0.05 * HandSkin.noise(V3(u * 160, v * 160, 1)))
-        }
-        let front = ModelEntity(mesh: .generatePlane(width: r * 2, height: r * 2, cornerRadius: r), materials: [try Paint.material(face, roughness: 0.85)]); front.position = c + V3(0, 0, 0.002); root.addChild(front)
-        let straw = ModelEntity(mesh: .generateCylinder(height: 0.16, radius: r + 0.03), materials: [Paint.plain(V3(0.62, 0.47, 0.25), roughness: 0.95)]); straw.orientation = simd_quatf(angle: .pi / 2, axis: V3(1, 0, 0)); straw.position = c - V3(0, 0, 0.081); root.addChild(straw)
-        let wood = Paint.plain(V3(0.34, 0.215, 0.125), roughness: 0.8)
-        for (x, z) in [(Float(-0.62), Float(-0.20)), (0.62, -0.20), (0, -1.0)] {
-            let foot = V3(x * 1.35, 0, c.z + z), top = V3(x * 0.25, c.y + 0.95, c.z - 0.22), leg = ModelEntity(mesh: .generateBox(size: V3(0.075, distance(foot, top), 0.055), cornerRadius: 0.008), materials: [wood])
-            leg.position = (foot + top) / 2; leg.orientation = simd_quatf(from: V3(0, 1, 0), to: normalize(top - foot)); root.addChild(leg)
-        }
     }
 }

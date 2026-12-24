@@ -19,8 +19,11 @@ import Observation
     var shots = 0
     var lastPower: Double?
     var lastScore: Int?
-    var total = 0
-    var landed = 0
+    var popped = false
+    var board = Game.Board()
+    /// The last 60 second game was the best one so far.
+    var newBest = false
+    var records = Records()
     var landedAt = 0.0
 
     @ObservationIgnored let engine = TrackingEngine()
@@ -38,6 +41,7 @@ import Observation
         #if DEBUG
         if ProcessInfo.processInfo.environment["BOW_STUDIO"] != nil { return }
         #endif
+        if let d = UserDefaults.standard.data(forKey: "records"), let r = try? JSONDecoder().decode(Records.self, from: d) { records = r }
         camera = CameraSource(queue: engine.queue) { [engine] in engine.process($0, time: $1) }
         engine.warmUp()
         watchSpaceBar()
@@ -105,9 +109,26 @@ import Observation
         guard let w = try? World() else { return nil }
         w.view.fullSpeed = usesPointer
         w.input = { [weak self] in guard let self else { return (ArcheryOutput(state: .paused), .zero) }; return (snapshot.archery, snapshot.archery.aim) }
-        w.onLand = { [weak self] in self?.lastScore = $0; self?.landedAt = CACurrentMediaTime(); self?.total += $0; self?.landed += 1 }
+        w.onLand = { [weak self] in self?.lastScore = $0; self?.popped = false; self?.landedAt = CACurrentMediaTime() }
+        w.onPop = { [weak self] in self?.popped = true; self?.landedAt = CACurrentMediaTime() }
+        w.onTargets = { [engine] in engine.set(targets: $0) }
+        w.onBoard = { [weak self] in self?.show($0) }
         return w
     }()
+
+    // MARK: Games
+
+    func play(_ mode: Mode, level: Int = 0) {
+        lastScore = nil; popped = false; landedAt = 0; newBest = false
+        MainActor.assumeIsolated { world?.play(Game(mode, level: level, seed: UInt64.random(in: 1...(.max)))) }
+    }
+    private func show(_ b: Game.Board) {
+        let ended = b.outcome != nil && board.outcome == nil
+        board = b
+        guard ended else { return }
+        if b.mode == .sixty { newBest = b.score > 0 && records.add(sixty: b.score) } else if b.outcome == .won { records.won(level: b.level) }
+        UserDefaults.standard.set(try? JSONEncoder().encode(records), forKey: "records")
+    }
 
     private func receive(_ s: TrackingSnapshot) {
         guard !usesPointer else { return }
@@ -118,7 +139,7 @@ import Observation
     private func count(_ a: ArcheryOutput) {
         guard phase == .range, let p = a.shotPower else { return }
         shots += 1; lastPower = p
-        MainActor.assumeIsolated { world?.shoot(power: p, aim: a.aim) }
+        MainActor.assumeIsolated { world?.shoot(power: p, aim: a.aim, target: usesPointer ? nil : a.target) }
     }
 
     /// Expanding fills the whole screen; shrinking puts the window back as it was.

@@ -33,33 +33,54 @@ enum BowShape {
 /// An arrow in the air.
 struct Flight {
     static let gravity = V3(0, -9.81, 0), targetDistance: Float = 8.5, targetRadius: Float = 0.8
-    enum End: Equatable { case target(score: Int), missed }
-    var position: V3, velocity: V3
+    enum End: Equatable { case target(id: Int, score: Int), missed }
+    var position: V3, velocity: V3, wind: Float
     private(set) var end: End?
+    /// Balloons the arrow went through. It flies on afterwards.
+    private(set) var popped: [Int] = []
 
     static func speed(_ power: Float) -> Float { 22 + 26 * power }
-    /// Sighted in at full power: weaker shots drop below the point aimed at.
-    init(from start: V3, toward point: V3, power: Float) {
-        position = start
-        let t = distance(point, start) / Self.speed(1)
+    static func duration(_ from: V3, _ to: V3) -> Float { distance(from, to) / speed(1) }
+    /// Sighted in at full power: weaker shots drop below the point aimed at. `wind` pushes sideways, in m/s².
+    init(from start: V3, toward point: V3, power: Float, wind: Float = 0) {
+        position = start; self.wind = wind
+        let t = Self.duration(start, point)
         velocity = normalize(point - Self.gravity * 0.5 * t * t - start) * Self.speed(power)
     }
-    /// `target` is the middle of the target's face, which looks toward +Z.
-    mutating func step(_ dt: Float, target: V3) {
+    /// A round target is hit where the arrow crosses its face, which looks toward +Z. `time` is the game's clock.
+    mutating func step(_ dt: Float, marks: [Mark], time: Float) {
         guard end == nil else { return }
-        var left = min(dt, 0.1)
+        let push = Self.gravity + V3(wind, 0, 0)
+        var left = min(dt, 0.1), now = time
         while left > 0, end == nil {
-            let h = min(left, 1 / 240), old = position; left -= h
-            position += velocity * h + Self.gravity * 0.5 * h * h; velocity += Self.gravity * h
-            if old.z > target.z, position.z <= target.z {
-                let hit = old + (position - old) * ((old.z - target.z) / (old.z - position.z)), r = distance(hit, target)
-                if r <= Self.targetRadius { position = hit; end = .target(score: Self.score(r)) }
+            let h = min(left, 1 / 240), old = position; left -= h; now += h
+            position += velocity * h + push * 0.5 * h * h; velocity += push * h
+            for m in marks {
+                let c = m.place(at: now)
+                switch m.kind {
+                case .round:
+                    guard old.z > c.z, position.z <= c.z else { continue }
+                    let hit = old + (position - old) * ((old.z - c.z) / (old.z - position.z)), r = distance(hit, c)
+                    if r <= m.radius { position = hit; end = .target(id: m.id, score: Self.score(r / m.radius)) }
+                case .balloon:
+                    guard !popped.contains(m.id) else { continue }
+                    let d = position - old, k = simd_clamp(dot(c - old, d) / max(dot(d, d), 1e-9), 0, 1)
+                    if distance(old + d * k, c) <= m.radius { popped.append(m.id) }
+                }
+                if end != nil { break }
             }
             if end == nil, position.y < 0 { position.y = 0; end = .missed }
             if position.z < -70 { end = .missed }
         }
     }
-    static func score(_ r: Float) -> Int { r > targetRadius ? 0 : max(10 - Int(r / targetRadius * 10), 1) }
+    /// Plays the whole flight ahead of time.
+    func foretold(marks: [Mark], time: Float) -> End? {
+        var f = self, t = time
+        for _ in 0..<240 where f.end == nil { f.step(1 / 60, marks: marks, time: t); t += 1 / 60 }
+        return f.end
+    }
+    /// `r` is the distance from the middle, where 1 is the rim.
+    static func score(_ r: Float) -> Int { r > 1 ? 0 : max(10 - Int(r * 10), 1) }
 }
 
 /// Where the player looks and where the sight sits on the screen.
@@ -67,6 +88,10 @@ enum Sight {
     static let yaw: Float = 22 * .pi / 180, pitch: Float = 13 * .pi / 180, follow: Float = 0.5, fov: Float = 52 * .pi / 180
     static func turn(_ aim: CGPoint, _ k: Float = 1) -> simd_quatf {
         simd_quatf(angle: -Float(aim.x) * yaw * k, axis: V3(0, 1, 0)) * simd_quatf(angle: -Float(aim.y) * pitch * k, axis: V3(1, 0, 0))
+    }
+    /// The aim that looks straight at a place, seen from the eye.
+    static func aim(toward p: V3, eye: V3) -> CGPoint {
+        let d = normalize(p - eye); return CGPoint(x: CGFloat(atan2(d.x, -d.z) / yaw), y: CGFloat(-asin(d.y) / pitch))
     }
     static func screen(_ aim: CGPoint, _ size: CGSize) -> CGPoint {
         let d = turn(aim, follow).inverse.act(turn(aim).act(V3(0, 0, -1))), k = CGFloat(1 / tan(fov / 2)) * size.height / 2

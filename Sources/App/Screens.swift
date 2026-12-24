@@ -131,7 +131,7 @@ struct RangeView: View {
     }
     private var pulling: String { model.swapped ? "left" : "right" }
     private func hint(_ a: ArcheryOutput) -> String {
-        if a.state != .drawing, CACurrentMediaTime() - model.landedAt < 1.6, let s = model.lastScore { return s == 10 ? "Bullseye! 10 points" : s > 0 ? "\(s) points" : "Missed" }
+        if a.state != .drawing, CACurrentMediaTime() - model.landedAt < 1.6, let s = model.popped ? 0 : model.lastScore { if model.popped { return "Pop! 5 points" }; return s == 10 ? "Bullseye! 10 points" : s > 0 ? "\(s) points" : "Missed" }
         if model.usesPointer { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
         switch a.state {
         case .searching, .paused: return "Raise your hands"
@@ -161,7 +161,6 @@ struct RangeView: View {
         VStack(alignment: .leading, spacing: 6) {
             Text(a.state.label).font(.system(size: 30, weight: .heavy, design: .monospaced)).foregroundStyle(a.state.color)
             Text("Power \(Int(a.draw * 100))%").font(.title3.monospacedDigit())
-            Text(model.lastPower.map { "Shots \(model.shots), last: \(model.lastScore ?? 0) points, power \(Int($0 * 100))%, total \(model.total)" } ?? "No shots yet").foregroundStyle(.white.opacity(0.75))
             if model.snapshot.tooDark { Label("It's dark. More light helps the camera a lot.", systemImage: "lightbulb").foregroundStyle(Color.ember) }
             HStack {
                 if model.usesPointer { Button("Use the camera") { model.requestCamera() } } else {
@@ -173,7 +172,8 @@ struct RangeView: View {
         }
         .padding(18).background(.black.opacity(0.45), in: .rect(cornerRadius: 16)).padding(28).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        if a.state == .paused || a.state == .searching {
+        ScoreBoard()
+        if model.board.outcome != nil { ResultView() } else if a.state == .paused || a.state == .searching {
             Panel {
                 Text(!model.snapshot.visionReady ? "Preparing detection" : a.state == .paused ? "Paused" : "Looking for your hands").font(.title.bold())
                 Text(!model.snapshot.visionReady ? "On Intel Macs this takes about 15 seconds each time the game opens." : "Raise your hands so the camera can see them. You can stay seated.")
