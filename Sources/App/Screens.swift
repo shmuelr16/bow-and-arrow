@@ -142,7 +142,7 @@ struct RangeView: View {
         if a.state != .drawing, CACurrentMediaTime() - model.landedAt < 1.6, let s = model.popped ? 0 : model.lastScore { if model.popped { return "Pop! 5 points" }; return s == 10 ? "Bullseye! 10 points" : s > 0 ? "\(s) points" : "Missed" }
         if model.input == .phone {
             if model.phoneReading.flat { return "Hold the phone upright" }
-            switch a.state { case .searching, .paused: return "Waiting for the phone"; case .aiming: return a.locked ? "On target. Hold the space bar to draw" : "Point the phone at a target"; case .drawing: return "Let go to shoot"; case .released: return "Shot!" }
+            switch a.state { case .searching, .paused: return "Waiting for the phone"; case .aiming: return a.locked ? "On target. Slide your thumb down to draw" : model.phoneThumbs ? "Drag your thumb to a target" : "Point the phone at a target"; case .drawing: return a.draw < PhoneArchery.shortest ? "Slide farther down" : "Lift your thumb to shoot"; case .released: return "Shot!" }
         }
         if model.input == .trackpad { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
         switch a.state {
@@ -214,7 +214,7 @@ struct GuideView: View {
     @Environment(AppModel.self) private var model
     let step: Guide.Step
     private var steps: [(icon: String, text: String)] {
-        if model.input == .phone { return [("iphone", "Point the phone at a target"), ("space", "Hold the space bar"), ("arrow.up.right", "Let go")] }
+        if model.input == .phone { return [("iphone", model.phoneThumbs ? "Drag one thumb to a target" : "Point the phone at a target"), ("hand.point.down", "Slide your thumb down the string"), ("arrow.up.right", "Lift your thumb to shoot")] }
         if model.input == .trackpad { return [("cursorarrow", "Point at a target"), ("hand.point.down", "Press and hold"), ("arrow.up.right", "Let go")] }
         return [("hand.raised", "Raise two open hands"), ("arrow.down.right.and.arrow.up.left", "Close your \(model.swapped ? "left" : "right") hand to a fist"), ("hand.raised.fingers.spread", "Open it to shoot")]
     }

@@ -23,14 +23,22 @@ struct ConnectPhone: View {
                 Text("Your phone is the bow").font(.system(size: 34, weight: .black, design: .rounded))
                 if let problem = p.problem { Text(problem).font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ember) }
                 step(1, "Scan the code with your phone", "The phone and this Mac must be on the same Wi-Fi.")
-                step(2, "Chrome says “Your connection is not private”", "Tap Advanced, then Proceed. This is expected: the page comes from this Mac and not from the internet.")
-                step(3, "Hold the phone upright, point it here and tap Start", "Where it points at that moment is the middle.")
+                if model.phoneThumbs {
+                    step(2, "Tap Start", "One thumb drags the aim. The other slides down the string and lifts to shoot.")
+                    Text("This page needs no certificate, so it isn't encrypted. Use it only on your own Wi-Fi.").font(.system(size: 14)).foregroundStyle(.white.opacity(0.75)).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    step(2, "Chrome says “Your connection is not private”", "Tap Advanced, then Proceed. This is expected: the page comes from this Mac and not from the internet.")
+                    step(3, "Hold the phone upright, point it here and tap Start", "Where it points at that moment is the middle.")
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Label("If the Mac asks about incoming connections, click Allow", systemImage: "hand.raised.fill").font(.system(size: 15, weight: .bold))
                     Text("Clicked Deny? Open System Settings, Network, Firewall, Options, and allow Bow and Arrow.").font(.system(size: 14)).foregroundStyle(.white.opacity(0.75))
                 }
                 .padding(14).background(.black.opacity(0.28), in: .rect(cornerRadius: 12))
-                BigButton(title: "Back") { model.backToStart() }
+                HStack(spacing: 20) {
+                    BigButton(title: "Back") { model.backToStart() }
+                    Button(model.phoneThumbs ? "Aim by pointing the phone" : "No motion sensors? Use two thumbs") { model.phoneThumbs.toggle() }.buttonStyle(.link).font(.system(size: 15, weight: .semibold))
+                }
             }
             .frame(width: 440, alignment: .leading)
         }
@@ -58,7 +66,7 @@ struct PhoneLost: View {
     var body: some View {
         Panel {
             Text("Paused").font(.title.bold())
-            Text("The phone is not connected. Tap Start on it to go on. If it asks for the code, type \(model.phone.code).")
+            Text("The phone is not connected. It comes back by itself. If it doesn't, tap Start on it. The code is \(model.phone.code).")
             BigButton(title: "Show the QR code") { model.start(.phone) }
         }
     }

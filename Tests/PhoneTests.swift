@@ -109,24 +109,99 @@ final class PhoneTests: XCTestCase {
     private func reading(_ here: Bool = true) -> PhoneReading { PhoneReading(here: here, aim: CGPoint(x: 0.02, y: 0)) }
     private let target = [AimTarget(id: 3, aim: .zero)]
 
-    func testTheSpaceBarShootsWhileThePhoneAims() {
-        var a = PhoneArchery(), shots: [Double] = []
-        for i in 0..<180 { let o = a.update(time: Double(i) / 60, phone: reading(), targets: target, key: (30..<100).contains(i)); if let p = o.shotPower { shots.append(p); XCTAssertEqual(o.target, 3) }; if i == 90 { XCTAssertEqual(o.state, .drawing); XCTAssertEqual(o.draw, 1) } }
-        XCTAssertEqual(shots, [1])
-    }
-    func testALostPhoneWhileDrawingNeverShoots() {
-        var a = PhoneArchery()
-        for i in 0..<400 {
-            // Gone for a while in the middle of a draw. The key is let go only after the phone is back.
-            let o = a.update(time: Double(i) / 60, phone: reading(!(60..<200).contains(i)), targets: target, key: (20..<260).contains(i))
-            XCTAssertNil(o.shotPower); if (60..<200).contains(i) { XCTAssertEqual(o.state, .paused); XCTAssertEqual(o.draw, 0) }; if i > 200 { XCTAssertEqual(o.state, .aiming) }
+    /// A whole phone, thumb included, with the game reading it 60 times a second.
+    private struct Bow {
+        var rig = Rig(start: PhoneTests.held()), game = PhoneArchery(), shots: [ArcheryOutput] = [], out = ArcheryOutput(state: .searching)
+        var targets: [AimTarget] = []
+        mutating func play(_ a: PhoneAngles = PhoneTests.held(), pull: PhonePull? = nil, seconds: Double = 1.0 / 60) {
+            for _ in 0..<max(Int((seconds * 60).rounded()), 1) {
+                rig.aim.update(PhoneSample(number: rig.n, time: Double(rig.n) / 60, angles: a, pull: pull), arrived: rig.time); look(); rig.n += 1
+            }
         }
+        mutating func lift(_ id: Int, _ draw: Double) { rig.aim.lift(PhonePull(id: id, draw: draw), time: Double(rig.n) / 60, arrived: rig.time) }
+        mutating func silence(_ seconds: Double) { for _ in 0..<Int(seconds * 60) { rig.n += 1; look() } }
+        private mutating func look() { out = game.update(time: rig.time, phone: rig.now, targets: targets); if out.shotPower != nil { shots.append(out) } }
+    }
+    func testSlidingDrawsAndLiftingShoots() {
+        var b = Bow(); b.play(seconds: 0.5); XCTAssertEqual(b.out.state, .aiming)
+        for i in 0...40 { b.play(pull: PhonePull(id: 1, draw: Double(i) / 50)); XCTAssertEqual(b.out.draw, i < 2 ? 0 : Double(i) / 50, accuracy: 1e-9) }
+        XCTAssertEqual(b.out.state, .drawing); XCTAssertTrue(b.game.drawing)
+        b.lift(1, 0.8); b.play(seconds: 0.2); XCTAssertEqual(b.shots.map(\.shotPower), [0.8]); XCTAssertEqual(b.out.state, .released)
+        b.play(seconds: 1); XCTAssertEqual(b.out.state, .aiming)
+        b.play(pull: PhonePull(id: 2, draw: 0.4), seconds: 0.3); b.lift(2, 0.4); b.play(seconds: 1); XCTAssertEqual(b.shots.map(\.shotPower), [0.8, 0.4], "the farther, the stronger")
+    }
+    func testASmallShakeOnReleaseDoesNotMoveTheShot() {
+        var b = Bow(); b.play(Self.held(yaw: 4, pitch: 2), seconds: 1); b.play(Self.held(yaw: 4, pitch: 2), pull: PhonePull(id: 1, draw: 1), seconds: 1)
+        let meant = b.out.aim
+        // The thumb goes up: within a tenth of a second the phone jumps by four degrees.
+        for i in 1...6 { b.play(Self.held(yaw: 4 + Double(i) * 0.7, pitch: 2 - Double(i) * 0.5), pull: PhonePull(id: 1, draw: 1)) }
+        XCTAssertGreaterThan(abs(b.out.aim.x - meant.x), 0.1, "the test must really shake")
+        b.lift(1, 1); b.play(Self.held(yaw: 9, pitch: -2), seconds: 0.2)
+        XCTAssertEqual(b.shots.count, 1); XCTAssertEqual(b.shots[0].aim.x, meant.x, accuracy: 0.02); XCTAssertEqual(b.shots[0].aim.y, meant.y, accuracy: 0.02)
+    }
+    func testTheShotKeepsItsTargetThroughTheShake() {
+        var b = Bow(); b.targets = target; b.play(Self.held(yaw: 0.6), seconds: 1); b.play(Self.held(yaw: 0.6), pull: PhonePull(id: 1, draw: 1), seconds: 1); XCTAssertEqual(b.out.target, 3)
+        for i in 1...6 { b.play(Self.held(yaw: 0.6 + Double(i) * 1.2), pull: PhonePull(id: 1, draw: 1)) }
+        XCTAssertNil(b.out.target); b.lift(1, 1); b.play(Self.held(yaw: 8)); XCTAssertEqual(b.shots.first?.target, 3)
+    }
+    func testSlidingBackCancels() {
+        var b = Bow(); b.play(seconds: 0.5)
+        for d in [0.2, 0.6, 1, 0.7, 0.3, 0.05, 0] { b.play(pull: PhonePull(id: 1, draw: d), seconds: 0.1) }
+        XCTAssertEqual(b.out.state, .aiming); b.lift(1, 0); b.play(seconds: 1); XCTAssertTrue(b.shots.isEmpty); XCTAssertEqual(b.out.state, .aiming)
+    }
+    func testAVeryShortSlideNeverShoots() {
+        var b = Bow(); b.play(seconds: 0.5)
+        for (i, d) in [0.0, 0.05, 0.1, 0.149].enumerated() { b.play(pull: PhonePull(id: i, draw: d), seconds: 0.5); b.lift(i, d); b.play(seconds: 0.3) }
+        XCTAssertTrue(b.shots.isEmpty); b.play(pull: PhonePull(id: 9, draw: 0.15)); b.lift(9, 0.15); b.play(); XCTAssertEqual(b.shots.count, 1)
+    }
+    func testATouchTakenAwayBySystemNeverShoots() {
+        var b = Bow(); b.play(seconds: 0.5); b.play(pull: PhonePull(id: 1, draw: 1), seconds: 0.5)
+        b.play(seconds: 0.1); XCTAssertEqual(b.out.state, .aiming); XCTAssertEqual(b.out.draw, 0)
+        // Late news about a pull that already ended changes nothing.
+        b.play(pull: PhonePull(id: 1, draw: 1), seconds: 0.1); XCTAssertEqual(b.out.state, .aiming); b.lift(1, 1); b.play(seconds: 1); XCTAssertTrue(b.shots.isEmpty)
+    }
+    func testALostConnectionWhileDrawingNeverShoots() {
+        // Silence, a closed connection, and a phone that comes back with its thumb still on the string.
+        for closed in [false, true] {
+            var b = Bow(); b.play(seconds: 0.5); b.play(pull: PhonePull(id: 1, draw: 1), seconds: 0.5); XCTAssertEqual(b.out.state, .drawing)
+            if closed { b.rig.aim.lose() }
+            b.silence(0.7); XCTAssertEqual(b.out.state, .paused); XCTAssertEqual(b.out.draw, 0); XCTAssertFalse(b.game.drawing)
+            if closed { b.rig.aim.resume() }
+            b.play(pull: PhonePull(id: 1, draw: 1), seconds: 0.3); XCTAssertEqual(b.out.state, .aiming, "the old pull is spent"); XCTAssertEqual(b.out.draw, 0)
+            b.lift(1, 1); b.play(seconds: 0.5); XCTAssertTrue(b.shots.isEmpty)
+            b.play(pull: PhonePull(id: 2, draw: 1), seconds: 0.3); b.lift(2, 1); b.play(); XCTAssertEqual(b.shots.count, 1, "a new touch works")
+        }
+    }
+    func testALiftThatArrivesTooLateNeverShoots() {
+        var r = Rig(start: Self.held()); r.hold(Self.held(), seconds: 1)
+        XCTAssertFalse(r.aim.lift(PhonePull(id: 1, draw: 1), time: Double(r.n) / 60 - 0.6, arrived: r.time)); XCTAssertNil(r.now.lift)
+        XCTAssertTrue(r.aim.lift(PhonePull(id: 1, draw: 1), time: Double(r.n) / 60, arrived: r.time)); XCTAssertNotNil(r.now.lift)
+        XCTAssertFalse(PhoneAim().reading(at: 0).here); var empty = PhoneAim(); XCTAssertFalse(empty.lift(PhonePull(id: 1, draw: 1), time: 0, arrived: 0))
+    }
+    func testAThumbAimsWithoutSensors() {
+        var a = PhoneAim(), n = 0
+        func at(_ i: Int) -> Double { 100 + Double(i) / 60 }
+        func drag(_ x: Double, _ y: Double, _ seconds: Double) { for _ in 0..<Int(seconds * 60) { a.update(PhoneSample(number: n, time: Double(n) / 60, pointing: .thumb(CGPoint(x: x, y: y))), arrived: at(n)); n += 1 } }
+        drag(0, 0, 0.2); XCTAssertEqual(a.reading(at: at(n)).aim, .zero)
+        drag(0.5, -0.25, 1); var r = a.reading(at: at(n)); XCTAssertEqual(r.aim.x, 0.5, accuracy: 0.01); XCTAssertEqual(r.aim.y, -0.25, accuracy: 0.01); XCTAssertFalse(r.flat)
+        // A resting thumb has no drift to take out, so nothing moves.
+        a.rest(true, offset: 0.3); drag(0.5, -0.25, 10); XCTAssertEqual(a.reading(at: at(n)).aim.x, 0.5, accuracy: 0.001)
+        drag(3, 0, 1); XCTAssertEqual(a.reading(at: at(n)).aim.x, 1, accuracy: 0.001); drag(2.5, 0, 1); XCTAssertEqual(a.reading(at: at(n)).aim.x, 0.5, accuracy: 0.02, "back from the edge at once")
+        a.recenter(); r = a.reading(at: at(n)); XCTAssertEqual(r.aim, .zero)
+    }
+    func testAfterAGapTheMiddleStays() {
+        var r = Rig(start: Self.held()); r.hold(Self.held(yaw: 6), seconds: 1); let before = r.now.yaw
+        r.aim.resume(); XCTAssertFalse(r.now.here)
+        // The page counts from the start again.
+        r.aim.update(PhoneSample(number: 0, time: 50, angles: Self.held(yaw: 6)), arrived: 200); XCTAssertEqual(r.aim.reading(at: 200).yaw, before, accuracy: 0.2)
     }
 
     func testStrangeMessagesAreIgnored() {
-        for bad in ["{}", "{\"n\":1}", "{\"n\":\"x\",\"t\":1,\"a\":1,\"b\":1,\"g\":1}", "{\"n\":1,\"t\":1,\"a\":1,\"b\":null,\"g\":1}", "{\"n\":1e300,\"t\":1,\"a\":1,\"b\":1,\"g\":1}", "{\"n\":1,\"t\":1,\"a\":1,\"b\":9999,\"g\":1}"] {
+        for bad in ["{}", "{\"n\":1}", "{\"n\":\"x\",\"t\":1,\"a\":1,\"b\":1,\"g\":1}", "{\"n\":1,\"t\":1,\"a\":1,\"b\":null,\"g\":1}", "{\"n\":1e300,\"t\":1,\"a\":1,\"b\":1,\"g\":1}", "{\"n\":1,\"t\":1,\"a\":1,\"b\":9999,\"g\":1}", "{\"n\":1,\"t\":1,\"x\":1}", "{\"n\":1,\"t\":1,\"x\":1e9,\"y\":0}"] {
             XCTAssertNil(PhoneSample(json: try! JSONSerialization.jsonObject(with: Data(bad.utf8)) as! [String: Any]), bad)
         }
+        for bad in [["k": 1], ["d": 0.5], ["k": -1, "d": 0.5], ["k": 1e300, "d": 0.5], ["k": "1", "d": 0.5]] as [[String: Any]] { XCTAssertNil(PhonePull(json: bad, key: "k")) }
+        XCTAssertEqual(PhonePull(json: ["up": 7, "d": 40], key: "up"), PhonePull(id: 7, draw: 1), "never stronger than the string")
         var r = WebSocketReader()
         XCTAssertThrowsError(try r.add(Data([0x81, 0x02, 0x41, 0x42])), "a browser always masks")
         for _ in 0..<2000 { var r = WebSocketReader(); _ = try? r.add(Data((0..<Int.random(in: 1...40)).map { _ in UInt8.random(in: 0...255) })) }
@@ -206,6 +281,27 @@ final class PhoneTests: XCTestCase {
         until("makes room", 4) { !now().connected && one.closed }
         let again = Phone(port); again.say("{\"code\":\"\(code)\"}"); until("comes back") { now().connected }
         again.socket.cancel(with: .goingAway, reason: nil); until("goodbye") { !now().connected }; XCTAssertFalse(s.read().here)
+    }
+
+    func testServerPassesTheStringOnAndLetsTheSamePhoneBackIn() {
+        let (s, now) = server(); defer { s.stop() }
+        let port = now().port!, code = now().code, began = Date()
+        func ms() -> Int { Int(Date().timeIntervalSince(began) * 1000) }
+        func aim(_ p: Phone, _ n: Int, _ more: String = "") { p.say("{\"n\":\(n),\"t\":\(ms()),\"a\":352,\"b\":90,\"g\":0\(more)}") }
+        let one = Phone(port); one.say("{\"code\":\"\(code)\",\"a\":0,\"b\":90,\"g\":0}"); until("in") { now().connected && one.heard.first?["id"] != nil }
+        let id = one.heard[0]["id"] as! String
+        s.show(.init(state: "drawing", hits: 4, bullseye: true))
+        for i in 0..<20 { aim(one, i, ",\"k\":5,\"d\":0.6"); RunLoop.main.run(until: Date() + 0.016) }
+        until("pull") { s.read().pull == PhonePull(id: 5, draw: 0.6) }; until("news") { one.heard.last?["h"] as? Int == 4 && one.heard.last?["e"] as? Int == 1 }
+        one.say("{\"up\":5,\"d\":0.6,\"t\":\(ms())}"); aim(one, 20)
+        until("lift") { s.read().lift?.pull == PhonePull(id: 5, draw: 0.6) }; XCTAssertNil(s.read().pull)
+        // A stranger with the code but without the name of the first phone stays out. The same phone gets in at once.
+        let two = Phone(port); two.say("{\"code\":\"\(code)\",\"id\":\"\"}"); until("busy") { two.heard.last?["no"] as? String == "busy" }
+        let three = Phone(port); three.say("{\"code\":\"\(code)\",\"id\":\"\(UUID().uuidString)\"}"); until("busy") { three.heard.last?["no"] as? String == "busy" }
+        let again = Phone(port); again.say("{\"code\":\"\(code)\",\"id\":\"\(id)\",\"keep\":1,\"a\":352,\"b\":90,\"g\":0}")
+        until("back") { again.heard.first?["ok"] != nil && one.closed && now().connected }; XCTAssertNil(s.read().lift, "nothing left over that could shoot")
+        for i in 0..<10 { aim(again, i); RunLoop.main.run(until: Date() + 0.016) }
+        until("same middle") { s.read().here && abs(s.read().yaw - 8) < 0.5 }
     }
 
     func testServerServesOnlyItsPage() {

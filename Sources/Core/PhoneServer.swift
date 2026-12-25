@@ -6,7 +6,11 @@ import Network
 final class PhoneServer {
     struct Status: Equatable { var port: UInt16?, code = "", connected = false, problem: String? }
     /// What the phone shows.
-    struct News { var aim = CGPoint.zero, power = 0, arrows = 0, score = 0, state = "aiming" }
+    struct News {
+        var aim = CGPoint.zero, arrows = 0, score = 0, state = "aiming"
+        /// Counts what was hit, so the phone can shake once for each.
+        var hits = 0, bullseye = false
+    }
 
     /// Called on the main thread.
     var onChange: ((Status) -> Void)?
@@ -15,6 +19,8 @@ final class PhoneServer {
     private let page: Data, wanted: UInt16, loopbackOnly: Bool
     private var listener: NWListener?, guests: [Int: Guest] = [:], nextID = 0, timer: DispatchSourceTimer?, stopped = false
     private var gate = PhoneGate(), status = Status(), triedAnyPort = false
+    /// Known only to the phone that was let in last. It shows that the same phone is back.
+    private var session = ""
     // Shared with the game's thread, behind the lock.
     private var aim = PhoneAim(), news = News()
 
@@ -140,23 +146,27 @@ final class PhoneServer {
             case .ping(let d): send(g, WebSocketReader.frame(d, kind: 10))
             case .text(let d):
                 guard let json = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { continue }
-                if gate.archer == id { if let t = follow(json, g) { reply = t } } else if let code = json["code"] as? String { knock(id, g, code, PhoneAngles(json: json)); if g.leaving { return } }
+                if gate.archer == id { if let t = follow(json, g) { reply = t } } else if let code = json["code"] as? String { knock(id, g, code, json); if g.leaving { return } }
             }
         }
         // One answer for everything that came together. The phone measures the round trip with it.
         guard let reply, Self.now - g.told > 0.045 else { return }
         g.told = Self.now
         let n = lock.withLock { news }
-        say(g, ["t": reply, "x": (n.aim.x * 1000).rounded() / 1000, "y": (n.aim.y * 1000).rounded() / 1000, "p": n.power, "n": n.arrows, "c": n.score, "s": n.state])
+        say(g, ["t": reply, "x": (n.aim.x * 1000).rounded() / 1000, "y": (n.aim.y * 1000).rounded() / 1000, "n": n.arrows, "c": n.score, "s": n.state, "h": n.hits, "e": n.bullseye ? 1 : 0])
     }
 
-    private func knock(_ id: Int, _ g: Guest, _ code: String, _ start: PhoneAngles?) {
+    private func knock(_ id: Int, _ g: Guest, _ code: String, _ json: [String: Any]) {
+        // The phone may be back before its broken connection was noticed here.
+        let back = code == gate.code && !session.isEmpty && json["id"] as? String == session
+        if back, let old = gate.archer, old != id { gone(old) }
         switch gate.knock(id, code: code) {
         case .welcome:
-            // The position when Start was tapped is the middle.
-            lock.withLock { aim = PhoneAim(start: start) }
+            // The position when Start was tapped is the middle. After a gap in the network the old middle stays.
+            lock.withLock { if back, json["keep"] != nil { aim.resume() } else { aim = PhoneAim(start: PhoneAngles(json: json)) } }
+            session = UUID().uuidString
             g.heard = Self.now
-            say(g, ["ok": 1]); status.connected = true
+            say(g, ["ok": 1, "id": session]); status.connected = true
         case .wrongCode: say(g, ["no": "code"]); leave(g)
         case .busy: say(g, ["no": "busy"]); leave(g)
         }
@@ -166,6 +176,9 @@ final class PhoneServer {
     /// Returns the phone's time stamp, to be sent back.
     private func follow(_ json: [String: Any], _ g: Guest) -> Any? {
         if json["center"] != nil { recenter(); return nil }
+        if let lifted = PhonePull(json: json, key: "up"), let t = (json["t"] as? NSNumber)?.doubleValue, t.isFinite {
+            lock.withLock { _ = aim.lift(lifted, time: t / 1000, arrived: Self.now) }; return nil
+        }
         guard let s = PhoneSample(json: json) else { return nil }
         g.heard = Self.now
         lock.withLock { _ = aim.update(s, arrived: Self.now) }

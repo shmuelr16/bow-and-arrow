@@ -25,6 +25,8 @@ enum InputMode: String, CaseIterable, Identifiable {
     private(set) var phone = PhoneStatus()
     struct PhoneStatus: Equatable { var address: String?, link: String?, code = "", connected = false, delay: Int?, problem: String? }
     private(set) var phoneReading = PhoneReading()
+    /// Two thumbs on a plain page, for a phone without motion sensors. Remembered.
+    var phoneThumbs = false { didSet { save(phoneThumbs, "phoneThumbs"); if !loading, phoneThumbs != oldValue, server != nil { start(.phone) } } }
     var pointer = CGPoint.zero
     var pointerPressed = false
     /// The numbers under the camera image. Refreshed twice a second so they can be read.
@@ -56,6 +58,7 @@ enum InputMode: String, CaseIterable, Identifiable {
     @ObservationIgnored private var server: PhoneServer?
     @ObservationIgnored private var serverStatus = PhoneServer.Status()
     @ObservationIgnored private var phoneShownAt = 0.0
+    @ObservationIgnored private var hits = (count: 0, bullseye: false)
     @ObservationIgnored private var awake: NSObjectProtocol?
     @ObservationIgnored private var targets: [AimTarget] = []
     #if DEBUG
@@ -133,11 +136,11 @@ enum InputMode: String, CaseIterable, Identifiable {
         case .phone:
             guard let server else { return }
             let r = server.read()
-            snapshot.archery = phoneArchery.update(time: now, phone: r, targets: aimHelp ? targets : [], key: pointerPressed)
+            snapshot.archery = phoneArchery.update(time: now, phone: r, targets: aimHelp ? targets : [])
             server.rest(!phoneArchery.drawing, offset: phoneArchery.offset)
             phoneReading = r
             let a = snapshot.archery
-            server.show(.init(aim: a.aim, power: Int(a.draw * 100), arrows: board.arrows ?? counter.shots, score: board.score, state: a.state.rawValue))
+            server.show(.init(aim: a.aim, arrows: board.arrows ?? counter.shots, score: board.score, state: a.state.rawValue, hits: hits.count, bullseye: hits.bullseye))
             if now - phoneShownAt > 0.25 { phoneShownAt = now; showPhone() }
         }
         count(snapshot.archery)
@@ -149,14 +152,16 @@ enum InputMode: String, CaseIterable, Identifiable {
     private func connectPhone() {
         phase = .phone
         guard let url = Bundle.main.url(forResource: "phone", withExtension: "html"), let page = try? Data(contentsOf: url) else { phone.problem = "The page for the phone is missing. Install Bow and Arrow again."; return }
+        // Browsers give motion only to encrypted pages. Two thumbs need none, so that page comes without a certificate.
+        let thumbs = phoneThumbs, port: UInt16 = thumbs ? 48454 : 48453
         #if DEBUG
-        let s = PhoneServer(page: page, loopbackOnly: ProcessInfo.processInfo.environment["BOW_PHONE"] == "local")
+        let s = PhoneServer(page: page, port: port, loopbackOnly: ProcessInfo.processInfo.environment["BOW_PHONE"] == "local")
         #else
-        let s = PhoneServer(page: page)
+        let s = PhoneServer(page: page, port: port)
         #endif
         server = s; phoneArchery = PhoneArchery()
         s.onChange = { [weak self] in self?.phoneChanged($0) }
-        s.start { try Certificate.identity() }
+        s.start { thumbs ? nil : try Certificate.identity() }
         watchControls()
         // Nobody touches the Mac while playing with the phone, so its screen would go dark.
         awake = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Playing with the phone")
@@ -172,21 +177,18 @@ enum InputMode: String, CaseIterable, Identifiable {
         #endif
         serverStatus = s; showPhone()
         if s.connected, phase == .phone { phase = .range }
-        #if DEBUG
-        if s.connected, ProcessInfo.processInfo.environment["BOW_DRAWN"] != nil { pointerPressed = true }
-        #endif
     }
     /// The Mac may join another network while the code is on the screen, so this is asked again and again.
     private func showPhone() {
         var next = PhoneStatus(code: serverStatus.code, connected: serverStatus.connected, problem: serverStatus.problem)
         if next.connected { next.delay = phoneReading.delay.map { Int(($0 * 1000).rounded()) } }
         if let port = serverStatus.port {
-            if let network = LocalNetwork.all().first { next.address = "https://\(network.text):\(port)"; next.link = next.address! + "/#" + next.code }
+            if let network = LocalNetwork.all().first { next.address = "\(phoneThumbs ? "http" : "https")://\(network.text):\(port)"; next.link = next.address! + "/#" + next.code }
             else { next.problem = "This Mac is not on a network. Turn on Wi-Fi." }
         }
         #if DEBUG
         // Pictures for the README show an example, never a real address or code.
-        if ProcessInfo.processInfo.environment["BOW_PHONE"] == "local" { next.address = "https://192.0.2.10:48453"; next.code = "1234"; next.link = "https://192.0.2.10:48453/#1234" }
+        if ProcessInfo.processInfo.environment["BOW_PHONE"] == "local" { next.address = phoneThumbs ? "http://192.0.2.10:48454" : "https://192.0.2.10:48453"; next.code = "1234"; next.link = next.address! + "/#1234" }
         #endif
         if next != phone { phone = next }
     }
@@ -229,7 +231,7 @@ enum InputMode: String, CaseIterable, Identifiable {
         loading = true; defer { loading = false }
         let d = UserDefaults.standard; d.register(defaults: ["sound": true, "aimHelp": true])
         input = d.string(forKey: "input").flatMap(InputMode.init) ?? .camera
-        soundOn = d.bool(forKey: "sound"); aimHelp = d.bool(forKey: "aimHelp"); swapped = d.bool(forKey: "swapped")
+        soundOn = d.bool(forKey: "sound"); aimHelp = d.bool(forKey: "aimHelp"); swapped = d.bool(forKey: "swapped"); phoneThumbs = d.bool(forKey: "phoneThumbs")
         if !d.bool(forKey: "knowsHow") { guide = Guide() }
     }
     func startGuide() { showsSettings = false; guide = Guide(); play(.practice) }
@@ -242,21 +244,17 @@ enum InputMode: String, CaseIterable, Identifiable {
         if g.step == .done { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in if self?.guide?.step == .done { self?.endGuide() } } }
     }
 
-    /// The space bar draws while held and shoots when let go, next to the hands or the trackpad.
+    /// The space bar draws while held and shoots when let go, next to the hands or the trackpad. The phone has its own string.
     private func watchSpaceBar() {
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] e in
-            guard let self, e.keyCode == 49, phase == .range else { return e }
+            guard let self, e.keyCode == 49, phase == .range, input != .phone else { return e }
             if !e.isARepeat { if input == .camera { engine.set(key: e.type == .keyDown) } else { pointerPressed = e.type == .keyDown } }
             return nil
         }
         // The key can't be seen while another app is in front. Start over instead of shooting.
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            switch input {
-            case .camera: recenter(); engine.set(key: false)
-            case .phone: phoneArchery = PhoneArchery(); pointerPressed = false
-            case .trackpad: break
-            }
+            if input == .camera { recenter(); engine.set(key: false) }
         }
     }
     /// Makes the place where the hand or the phone is now the middle of the aim.
@@ -275,12 +273,15 @@ enum InputMode: String, CaseIterable, Identifiable {
             default: return (nil, nil)
             }
         }
-        w.onLand = { [weak self] in self?.lastScore = $0; self?.popped = false; self?.landedAt = CACurrentMediaTime() }
-        w.onPop = { [weak self] in self?.popped = true; self?.landedAt = CACurrentMediaTime() }
+        w.onLand = { [weak self] in if $0 > 0 { self?.hit(bullseye: $0 == 10) }; self?.lastScore = $0; self?.popped = false; self?.landedAt = CACurrentMediaTime() }
+        w.onPop = { [weak self] in self?.hit(bullseye: false); self?.popped = true; self?.landedAt = CACurrentMediaTime() }
         w.onTargets = { [weak self] in self?.targets = $0; self?.engine.set(targets: $0) }
         w.onBoard = { [weak self] in self?.show($0) }
         return w
     }()
+
+    /// The phone shakes for it.
+    private func hit(bullseye: Bool) { hits = (hits.count + 1, bullseye) }
 
     // MARK: Games
 

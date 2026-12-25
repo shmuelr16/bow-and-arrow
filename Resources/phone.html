@@ -21,18 +21,27 @@ button:active{filter:brightness(.8)}
 #go{font-size:24px;padding:18px 64px}
 input{font:inherit;font-size:30px;font-weight:800;letter-spacing:.35em;text-indent:.35em;width:6.2em;text-align:center;padding:8px;border-radius:14px;border:2px solid #35524a;background:#13231f;color:#fff}
 input:focus-visible,button:focus-visible{outline:3px solid #fff;outline-offset:2px}
-#play{justify-content:space-between}
+#play{justify-content:space-between;padding:16px}
 .top{display:flex;width:100%;justify-content:space-between;align-items:center;font-weight:700;font-variant-numeric:tabular-nums;color:#b9c7c3}
 .numbers{display:flex;width:100%;justify-content:space-around}
-.numbers b{display:block;font-size:40px;line-height:1.1;font-weight:900;color:#fff;font-variant-numeric:tabular-nums}
+.numbers div{flex:1}
+.numbers b{display:block;font-size:36px;line-height:1.1;font-weight:900;color:#fff;font-variant-numeric:tabular-nums}
 .numbers span{color:#b9c7c3;font-weight:600}
 #state::before{content:"";display:inline-block;width:10px;height:10px;border-radius:5px;background:#4be37e;margin-right:8px}
-#field{position:relative;flex:1;width:100%;max-height:44vh;border-radius:24px;background:#13181d;overflow:hidden}
+.away #state::before{background:#ff9e4d}
+.away .hands,.away .numbers{opacity:.35}
+.hands{display:flex;flex:1;width:100%;min-height:0;gap:12px}
+#field,#string{position:relative;flex:1;border-radius:24px;background:#13181d;overflow:hidden;touch-action:none}
+#field{display:none}
+.thumbs #field{display:block}
 #field::before,#field::after{content:"";position:absolute;background:#2a333b}
 #field::before{left:50%;top:0;bottom:0;width:1px}
 #field::after{top:50%;left:0;right:0;height:1px}
 #dot{position:absolute;z-index:1;left:50%;top:50%;width:26px;height:26px;margin:-13px;border-radius:13px;border:4px solid #ff9e4d;will-change:transform}
-#center{font-size:24px;width:100%;padding:26px;background:#dfe9e6}
+svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#hint{position:absolute;left:12px;right:12px;bottom:16px;font-weight:600;pointer-events:none}
+#center{font-size:22px;width:100%;padding:20px;background:#dfe9e6}
+@media (orientation:landscape){.numbers b{font-size:24px}#play{gap:8px;padding:10px 16px}#center{padding:10px}}
 </style>
 </head>
 <body data-view="start">
@@ -44,26 +53,46 @@ input:focus-visible,button:focus-visible{outline:3px solid #fff;outline-offset:2
   <button id="go">Start</button>
 </section>
 <section id="play">
-  <div class="top"><span id="state">Connected</span><span id="delay">– ms</span></div>
+  <div class="top"><span id="state" role="status">Connected</span><span id="delay">– ms</span></div>
   <div class="numbers"><div><b id="score">0</b><span>points</span></div><div><b id="power">0%</b><span>power</span></div><div><b id="arrows">0</b><span>arrows</span></div></div>
-  <div id="field"><div id="dot"></div></div>
-  <p>Point the phone to aim. For now, the space bar on the Mac draws and shoots.</p>
+  <div class="hands">
+    <div id="field"><div id="dot"></div></div>
+    <div id="string">
+      <svg fill="none" stroke-linecap="round" stroke-linejoin="round"><path id="line" stroke-width="4"/><path id="arrow" stroke="#d9b88a" stroke-width="5"/><circle id="grip" r="20" stroke-width="5"/></svg>
+      <p id="hint"></p>
+    </div>
+  </div>
   <button id="center">Center</button>
 </section>
 <script>
 'use strict'
 const $ = id => document.getElementById(id)
 const code = $('code'), words = { aiming: 'Aiming', drawing: 'Drawing', released: 'Shot!', paused: 'Paused' }
+// Chrome gives motion only to encrypted pages. On the plain page two thumbs do everything.
+const thumbs = location.protocol === 'http:'
+// The Mac has the same limit: a shorter slide never shoots.
+const SHORTEST = 0.15, SLIDE = 200
 let socket, tilt, number = 0, trip, timer, awake
+let playing = false, session, keep = false, giveUp = 0, again, heard = 0, hits
+let pull, lastPull = 0, drag, spot = { x: 0, y: 0 }
 const fromLink = location.hash.slice(1)
 if (/^\d{4}$/.test(fromLink)) { code.value = fromLink; code.hidden = true; code.style.display = 'none' }
+if (thumbs) { document.body.classList.add('thumbs'); $('how').textContent = 'One thumb drags the aim. The other slides down the string and lifts to shoot.' }
 
 addEventListener('deviceorientation', e => { if (e.alpha !== null && e.beta !== null && e.gamma !== null) tilt = { a: e.alpha, b: e.beta, g: e.gamma } })
+const buzz = pattern => { navigator.vibrate?.(pattern) }
+const stayAwake = () => navigator.wakeLock?.request('screen').then(l => { awake = l }).catch(() => {})
+const fullScreen = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => thumbs || screen.orientation.lock('portrait')).catch(() => {}) }
 
+// MARK: Connection
+
+function drop() {
+  clearInterval(timer); clearTimeout(again); pull = drag = undefined
+  if (socket) { socket.onopen = socket.onclose = socket.onmessage = null; socket.close(); socket = null }
+}
 function back(why) {
-  clearInterval(timer)
-  if (socket) { socket.onclose = socket.onmessage = null; socket.close(); socket = null }
-  document.body.dataset.view = 'start'
+  drop(); playing = false; session = undefined
+  document.body.dataset.view = 'start'; document.body.classList.remove('away')
   $('why').textContent = why; $('go').disabled = false; $('go').textContent = 'Start'
   if (awake) { awake.release().catch(() => {}); awake = null }
 }
@@ -75,29 +104,58 @@ async function start() {
   // Where the phone points at this moment is the middle, not where it points once the connection is ready.
   let middle = tilt
   // The browser may refuse any of these. The game works without them.
-  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation.lock('portrait')).catch(() => {})
-  navigator.wakeLock?.request('screen').then(l => { awake = l }).catch(() => {})
-  for (let i = 0; i < 20 && !tilt; i++) await new Promise(r => setTimeout(r, 100))
-  if (!tilt) { back(isSecureContext ? 'Chrome gives no motion. Tap the sign left of the address, open Permissions or Site settings, and allow Motion sensors. Then reload this page.' : 'Motion needs the https address.'); return }
-  middle = middle || tilt
-
+  fullScreen(); stayAwake()
+  for (let i = 0; i < 20 && !tilt && !thumbs; i++) await new Promise(r => setTimeout(r, 100))
+  if (!tilt && !thumbs) { back('Chrome gives no motion. Tap the sign left of the address, open Permissions or Site settings, and allow Motion sensors. Then reload this page. Or choose two thumbs on the Mac.'); return }
+  spot = { x: 0, y: 0 }; keep = false
+  connect(middle || tilt)
+}
+function connect(middle) {
+  drop()
+  const s = socket = new WebSocket((thumbs ? 'ws://' : 'wss://') + location.host + '/ws')
   let joined = false
-  const s = socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws')
-  const late = setTimeout(() => { if (!joined) back('No answer from the Mac. Is Bow and Arrow still showing the code?') }, 6000)
-  s.onopen = () => s.send(JSON.stringify({ code: code.value, ...middle }))
-  s.onclose = () => { clearTimeout(late); back(joined ? 'The connection was lost. Tap Start to go on.' : 'Can’t connect. Is Bow and Arrow still showing the code?') }
+  const failed = () => playing ? comeBack() : back('Can’t connect. Is Bow and Arrow still showing the code?')
+  again = setTimeout(failed, playing ? 3000 : 6000)
+  s.onopen = () => s.send(JSON.stringify({ code: code.value, id: session, keep: keep ? 1 : undefined, ...(thumbs ? {} : middle) }))
+  s.onclose = failed
   s.onmessage = e => {
     const m = JSON.parse(e.data)
-    if (m.no) { clearTimeout(late); m.no === 'busy' ? back('Another phone is already playing.') : askCode('That code is not right. Type the 4 digits you see on your Mac.'); return }
-    if (m.ok) { joined = true; clearTimeout(late); number = 0; trip = undefined; document.body.dataset.view = 'play'; timer = setInterval(send, 16); return }
+    heard = performance.now()
+    if (m.no) { m.no === 'busy' ? back('Another phone is already playing.') : askCode('That code is not right. Type the 4 digits you see on your Mac.'); return }
+    if (m.ok) {
+      clearTimeout(again); joined = playing = true; session = m.id; keep = true; giveUp = 0
+      number = 0; trip = hits = undefined
+      document.body.dataset.view = 'play'; document.body.classList.remove('away'); $('state').textContent = 'Connected'
+      timer = setInterval(send, 16); return
+    }
+    if (!joined) return
     trip = performance.now() - m.t
     show(m)
   }
 }
+// The connection broke. The string is let go without a shot, and the phone tries again by itself for a minute.
+function comeBack() {
+  drop(); document.body.classList.add('away')
+  $('state').textContent = 'Reconnecting…'; $('delay').textContent = '– ms'
+  if (document.hidden) return
+  const now = performance.now()
+  if (!giveUp) giveUp = now + 60000
+  if (now > giveUp) { back('The connection was lost. Tap Start to go on.'); return }
+  again = setTimeout(() => { if (tilt || thumbs) connect(tilt); else comeBack() }, 500)
+}
+// A call, another app or a locked phone: say goodbye at once, so the game pauses. Then come back with the page.
+document.addEventListener('visibilitychange', () => {
+  if (!playing) return
+  // The sensors may start from another north afterwards, so the middle is taken again.
+  if (document.hidden) { keep = thumbs; tilt = undefined; giveUp = 0; comeBack() } else { giveUp = 0; stayAwake(); comeBack() }
+})
+
 // Always the newest position. While the network is stuck, nothing piles up.
 function send() {
+  if (performance.now() - heard > 2500) { comeBack(); return }
   if (!socket || socket.readyState !== 1 || socket.bufferedAmount > 0) return
-  const m = { n: number++, t: performance.now(), ...tilt }
+  const m = { n: number++, t: performance.now(), ...(thumbs ? spot : tilt) }
+  if (pull) { m.k = pull.k; m.d = pull.d }
   if (trip !== undefined) { m.r = trip; trip = undefined }
   socket.send(JSON.stringify(m))
 }
@@ -106,15 +164,71 @@ function show(m) {
   smooth = smooth === undefined ? trip : smooth + (trip - smooth) * 0.1
   const f = $('field')
   $('dot').style.transform = `translate(${m.x * f.clientWidth * 0.45}px,${m.y * f.clientHeight * 0.45}px)`
-  $('score').textContent = m.c; $('power').textContent = m.p + '%'; $('arrows').textContent = m.n
+  $('score').textContent = m.c; $('arrows').textContent = m.n
   $('state').textContent = words[m.s] || 'Connected'
   $('delay').textContent = Math.round(smooth / 2) + ' ms'
+  if (hits !== undefined && m.h !== hits) buzz(m.e ? [45, 50, 45, 50, 160] : [30, 60, 50])
+  hits = m.h
 }
+
+// MARK: String
+
+const string = $('string')
+string.onpointerdown = e => {
+  if (pull || !socket || document.body.classList.contains('away')) return
+  string.setPointerCapture(e.pointerId)
+  // Every touch gets its own number. Near the lower edge a shorter slide is enough.
+  lastPull = Math.max(Date.now(), lastPull + 1)
+  pull = { k: lastPull, id: e.pointerId, from: e.clientY, slide: Math.max(Math.min(SLIDE, innerHeight - e.clientY - 12), 80), d: 0, tick: 0 }
+}
+string.onpointermove = e => {
+  if (!pull || pull.id !== e.pointerId) return
+  pull.d = Math.min(Math.max((e.clientY - pull.from) / pull.slide, 0), 1)
+  // A light tick for every tenth, and a stronger one when the string is fully drawn.
+  const tick = Math.floor(pull.d * 10 + 0.001)
+  if (tick !== pull.tick) { if (tick > pull.tick) buzz(tick === 10 ? 22 : 8); pull.tick = tick }
+}
+string.onpointerup = e => {
+  if (!pull || pull.id !== e.pointerId) return
+  const { k, d } = pull; pull = undefined
+  if (socket && socket.readyState === 1) {
+    // Sent at once and in any case. Only this message shoots.
+    socket.send(JSON.stringify({ up: k, d, t: Math.min(e.timeStamp, performance.now()) }))
+    if (d >= SHORTEST) { shown = 0; buzz(40) }
+  }
+}
+// The system took the touch away, for example for a call. That is never a shot.
+string.onpointercancel = string.onlostpointercapture = e => { if (pull && pull.id === e.pointerId) pull = undefined }
+
+let shown = 0
+function paint() {
+  requestAnimationFrame(paint)
+  if (document.body.dataset.view !== 'play') return
+  shown = pull ? pull.d : shown < 0.002 ? 0 : shown * 0.86
+  const w = string.clientWidth, top = 54, y = top + shown * Math.min(SLIDE, string.clientHeight - top - 90), ready = shown >= SHORTEST
+  const color = ready ? '#ff9e4d' : '#dfe9e6'
+  $('line').setAttribute('d', `M${w * 0.08} ${top}L${w / 2} ${y}L${w * 0.92} ${top}`); $('line').setAttribute('stroke', color)
+  $('arrow').setAttribute('d', `M${w / 2} ${y - 24}V14`)
+  $('grip').setAttribute('cx', w / 2); $('grip').setAttribute('cy', y); $('grip').setAttribute('stroke', color); $('grip').setAttribute('fill', pull ? color : '#13181d')
+  $('power').textContent = Math.round((pull ? pull.d : 0) * 100) + '%'
+  $('hint').textContent = !pull ? 'Slide down to draw' : ready ? 'Lift to shoot. Slide back up to cancel.' : 'Slide farther down'
+}
+paint()
+
+// MARK: Aiming with a thumb, and the rest
+
+const field = $('field')
+field.onpointerdown = e => { if (drag) return; field.setPointerCapture(e.pointerId); drag = { id: e.pointerId, x: e.clientX, y: e.clientY } }
+field.onpointermove = e => {
+  if (!drag || drag.id !== e.pointerId) return
+  // The aim moves equally far in both directions; the picture is wider than high. The Mac stops it at the edges.
+  spot = { x: spot.x + (e.clientX - drag.x) / 170, y: spot.y + (e.clientY - drag.y) / 100 }
+  drag.x = e.clientX; drag.y = e.clientY
+}
+field.onpointerup = field.onpointercancel = e => { if (drag && drag.id === e.pointerId) drag = undefined }
 $('go').onclick = start
 code.onkeydown = e => { if (e.key === 'Enter') { code.blur(); start() } }
-$('center').onclick = () => { if (socket && socket.readyState === 1) socket.send('{"center":1}'); navigator.vibrate?.(20) }
-// A call or another app: say goodbye at once, so the game pauses.
-document.addEventListener('visibilitychange', () => { if (document.hidden && socket) back('You left the page. Tap Start to go on.') })
+$('center').onclick = () => { if (socket && socket.readyState === 1) socket.send('{"center":1}'); buzz(20); fullScreen() }
 </script>
 </body>
 </html>

@@ -144,7 +144,8 @@ import simd
         // The string: follows the hand while drawing, swings after a shot.
         let loaded = sinceShot > 0.75
         let eased = Float(state.draw) * (2 - Float(state.draw))      // quick at first, slower as it gets heavy
-        draw += ((drawing ? eased : 0) - draw) * (1 - exp(-dt * 16))
+        // A string that isn't shot goes back gently.
+        draw += ((drawing ? eased : 0) - draw) * (1 - exp(-dt * (drawing || !loaded ? 16 : 5)))
         attach(drawing, dt)
         let swing = loaded ? draw * onString : 0.10 * shotDraw * exp(-sinceShot * 9) * cos(sinceShot * 95)
         bow.set(draw: swing, held: loaded)

@@ -18,9 +18,9 @@ Your Android phone can now be the bow. Point it at the screen, and the bow, the 
 
 | Scan the code | On the phone |
 | --- | --- |
-| ![The screen with the QR code and three short steps. The address and code are examples](docs/connect.jpg) | ![The page on the phone: a Start button, then the aim, the score and a Center button](docs/phone-page.jpg) |
+| ![The screen with the QR code and three short steps. The address and code are examples](docs/connect.jpg) | ![The string on the phone, almost fully drawn. On the right, the version for two thumbs with a field for the aim](docs/phone-page.jpg) |
 
-The phone aims, and the space bar on the Mac draws and shoots. Drawing on the phone itself is the next step. [How to play with your phone](#with-your-phone)
+Slide your thumb down the string on the phone to draw, and lift it to shoot. [How to play with your phone](#with-your-phone)
 
 ## More pictures
 
@@ -62,11 +62,11 @@ An Android phone with Chrome becomes the bow. Nothing is installed on it. The ph
 2. Scan the QR code. Chrome warns that the connection is not private, because the page comes from this Mac. Tap **Advanced**, then **Proceed**.
 3. Hold the phone upright, point its back at the middle of the screen and tap **Start**. That is the middle, and **Center** resets it.
 
-Pointing the phone left, right, up and down aims. Hold the space bar on the Mac to draw, and let go to shoot. Rolling it only leans the bow. With **Aim help**, the ring is drawn onto a target once it is close, and moves freely everywhere else.
+Pointing the phone left, right, up and down aims. Rolling it only leans the bow. Put your thumb on the string and slide down: the farther, the stronger. Lift it to shoot. Slide back up before lifting to cancel. The phone shakes lightly while you draw, and in its own way for a shot, a hit and a bullseye. With **Aim help**, the ring is drawn onto a target once it is close, and moves freely everywhere else.
 
-The small phone in the bottom left corner moves like yours and shows the power and the measured delay. If the connection drops, the game pauses and never shoots because of it. Tap **Start** on the phone to go on.
+The small phone in the bottom left corner moves like yours and shows the power and the measured delay. If the connection drops, the game pauses and never shoots because of it. The phone comes back by itself. After a call or a locked screen, tap **Center** if the aim is off.
 
-Still to come: a string to pull on the phone, vibration, a version without motion sensors, and automatic reconnecting.
+**Without motion sensors:** choose **No motion sensors? Use two thumbs** under the QR code steps. One thumb drags the aim and the other draws and shoots. This page needs no certificate, so it is not encrypted. Use it only on your own Wi-Fi.
 
 ## Game modes
 
@@ -122,4 +122,4 @@ In Phone mode, and only then, the Mac serves one page to one phone, only with th
 - [x] Stage 2: detailed hands, the bow, and shooting at one target
 - [x] Stage 3: game modes, moving targets, wind, the follow camera, the crafted props, the forest, hands that copy the player's own, and a guide for the first shot
 - [x] Phone, step 1: connection and aiming
-- [ ] Phone, step 2: drawing and shooting on the phone, vibration, and reconnecting
+- [x] Phone, step 2: drawing and shooting on the phone, vibration, and reconnecting

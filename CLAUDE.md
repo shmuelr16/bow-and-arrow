@@ -46,10 +46,11 @@ A 3D archery game for Mac, controlled by the hands through the camera, by an And
 
 - The page is `Resources/phone.html`. The connection is in `PhoneServer`, `WebTalk` and `Certificate`, and the aim in `PhoneAim`.
 - One phone, only with the code, only from the local network. The sandbox gets `network.server` and nothing more.
-- A lost connection pauses the game and never shoots.
+- Only the message that a thumb was lifted shoots. A lost connection, a call or a touch the system takes away lets the string down and pauses, and that pull can never go on.
+- The page has the same shortest slide as `PhoneArchery.shortest`. Change both together.
+- Motion needs HTTPS. The version with two thumbs runs over plain HTTP, and only one of the two servers runs at a time.
 - The delay on screen is measured, never invented.
 - Never commit the certificate, its key, a real local address or a code. Pictures show the example address `192.0.2.10`.
-- Next step: draw and release on the phone, vibration, a version without sensors over plain HTTP, and automatic reconnecting.
 
 ## Checks
 
