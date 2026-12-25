@@ -195,7 +195,9 @@ final class PhoneTests: XCTestCase {
         // Aiming without the code does nothing.
         let sly = Phone(port); sly.say("{\"n\":999999,\"t\":1,\"a\":80,\"b\":90,\"g\":0}")
         s.show(.init(score: 27, state: "aiming"))
-        for i in 0..<60 { one.say("{\"n\":\(i),\"t\":\(i * 16),\"a\":\(i < 5 ? 0 : 352),\"b\":90,\"g\":0,\"r\":8}"); RunLoop.main.run(until: Date() + 0.016) }
+        // Real time stamps, like a phone. Made-up ones fall behind on a slow machine, and old readings are thrown away.
+        let began = Date()
+        for i in 0..<60 { one.say("{\"n\":\(i),\"t\":\(Int(Date().timeIntervalSince(began) * 1000)),\"a\":\(i < 5 ? 0 : 352),\"b\":90,\"g\":0,\"r\":8}"); RunLoop.main.run(until: Date() + 0.016) }
         until("aim arrives") { abs(s.read().yaw - 8) < 1 && s.read().here }
         XCTAssertEqual(s.read().delay ?? 0, 0.004, accuracy: 0.001)
         XCTAssertEqual(one.heard.last?["c"] as? Int, 27); XCTAssertNotNil(one.heard.last?["t"])
