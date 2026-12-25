@@ -1,14 +1,28 @@
 # Bow and Arrow
 
-[![Tests](https://github.com/shmuelr16/bow-and-arrow/actions/workflows/tests.yml/badge.svg)](https://github.com/shmuelr16/bow-and-arrow/actions/workflows/tests.yml)
-[![Release](https://img.shields.io/github/v/release/shmuelr16/bow-and-arrow)](https://github.com/shmuelr16/bow-and-arrow/releases/latest)
+[![Tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
+[![Download the latest release](https://img.shields.io/badge/download-latest%20release-2ea44f)](../../releases/latest)
 ![macOS 15 or later](https://img.shields.io/badge/macOS-15%2B-black?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-RealityKit-F05138?logo=swift&logoColor=white)
 ![Camera images stay on your Mac](https://img.shields.io/badge/camera-stays%20on%20your%20Mac-2ea44f)
 
-A 3D archery game for Mac that you play with your bare hands, through the computer's camera. No controller and no keyboard.
+A 3D archery game for Mac that you play with your bare hands, through the computer's camera, or with your phone as the bow. No controller and no keyboard.
 
 ![Drawing the bow at the target](docs/draw.jpg)
+
+## New: play with your phone
+
+Your Android phone can now be the bow. Point it at the screen, and the bow, the string and the hands in the game follow it. There is nothing to install on the phone: scan a QR code and play.
+
+![Aiming at a balloon with the phone. The small phone in the corner moves like the real one](docs/phone.jpg)
+
+| Scan the code | On the phone |
+| --- | --- |
+| ![The screen with the QR code and three short steps. The address and code are examples](docs/connect.jpg) | ![The page on the phone: a Start button, then the aim, the score and a Center button](docs/phone-page.jpg) |
+
+The phone aims, and the space bar on the Mac draws and shoots. Drawing on the phone itself is the next step. [How to play with your phone](#with-your-phone)
+
+## More pictures
 
 | Your fingers, copied | 60 seconds |
 | --- | --- |
@@ -18,12 +32,16 @@ A 3D archery game for Mac that you play with your bare hands, through the comput
 
 ## Install
 
-1. Download `BowAndArrow-Mac.zip` from the [latest release](https://github.com/shmuelr16/bow-and-arrow/releases/latest) and open it.
+1. Download `BowAndArrow-Mac.zip` from the [latest release](../../releases/latest) and open it.
 2. Move **Bow and Arrow** to the Applications folder and open it.
 3. The first time, macOS says it can't check the app, because it isn't notarized by Apple. Open **System Settings**, then **Privacy & Security**, scroll down and choose **Open Anyway**.
-4. Allow the camera when macOS asks. Without a camera, play with the trackpad or mouse.
+4. To play with your hands, allow the camera when macOS asks. Without a camera, play with your phone, the trackpad or a mouse.
 
 ## How to play
+
+Choose **Camera**, **Phone** or **Trackpad** on the start screen, or later in **Settings**. The game remembers the choice. Only the chosen one runs: the camera is off in the other two.
+
+### With your hands
 
 Sit at your Mac and raise both hands. The first time, a short guide on the screen leads you through one shot. To see it again, choose **Settings**, then **Show me how to play**.
 
@@ -34,7 +52,21 @@ Sit at your Mac and raise both hands. The first time, a short guide on the scree
 - **Swap hands** changes which hand does what. If only one hand is in view for three seconds, it does both jobs.
 - The hands don't need to stay still or stay in view. The game waits for a hand that disappears, and never shoots because of it.
 
-**Settings** holds the sound, aim help, hand swap and trackpad choices. The game remembers the first three.
+**Settings** holds the sound, aim help, hand swap and control choices. The game remembers them.
+
+### With your phone
+
+An Android phone with Chrome becomes the bow. Nothing is installed on it. The phone and the Mac must be on the same Wi-Fi.
+
+1. Choose **Phone**, then **Play**. If the Mac asks about incoming connections, click **Allow**.
+2. Scan the QR code. Chrome warns that the connection is not private, because the page comes from this Mac. Tap **Advanced**, then **Proceed**.
+3. Hold the phone upright, point its back at the middle of the screen and tap **Start**. That is the middle, and **Center** resets it.
+
+Pointing the phone left, right, up and down aims. Hold the space bar on the Mac to draw, and let go to shoot. Rolling it only leans the bow. With **Aim help**, the ring is drawn onto a target once it is close, and moves freely everywhere else.
+
+The small phone in the bottom left corner moves like yours and shows the power and the measured delay. If the connection drops, the game pauses and never shoots because of it. Tap **Start** on the phone to go on.
+
+Still to come: a string to pull on the phone, vibration, a version without motion sensors, and automatic reconnecting.
 
 ## Game modes
 
@@ -67,7 +99,9 @@ The label under the image shows:
 
 ## Technology
 
-A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and RealityKit. All motion detection runs on the computer. The camera image is never saved or sent anywhere, and the installed app is sandboxed without network access.
+A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and RealityKit. All motion detection runs on the computer. The camera image is never saved or sent anywhere, and the installed app is sandboxed.
+
+In Phone mode, and only then, the Mac serves one page to one phone, only with the 4 digit code and only inside the local network. The app may accept connections and has no right to open any. The certificate for the page is made on each Mac and kept in its Keychain.
 
 - `Sources/Core`: tracking and archery rules, with no camera or interface code. Covered by `Tests`.
 - `Sources/App`: camera, Vision, and the interface.
@@ -79,6 +113,7 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and Reality
 
 - On Macs without a Neural Engine (Intel), Vision takes about 12 seconds to load each time the game opens, then finds hands about 4 to 5 times a second while the 3D view runs.
 - Poor light makes hand detection much worse. The game says when the picture is too dark.
+- Playing with the phone was made for Chrome on Android. Other phones and browsers are untested.
 - The app is not notarized by Apple, so macOS asks for an extra step the first time.
 
 ## Status
@@ -86,3 +121,5 @@ A native Mac app written in Swift: SwiftUI, AVFoundation and Vision, and Reality
 - [x] Stage 1: camera, detection view, and aim, draw and release detection
 - [x] Stage 2: detailed hands, the bow, and shooting at one target
 - [x] Stage 3: game modes, moving targets, wind, the follow camera, the crafted props, the forest, hands that copy the player's own, and a guide for the first shot
+- [x] Phone, step 1: connection and aiming
+- [ ] Phone, step 2: drawing and shooting on the phone, vibration, and reconnecting

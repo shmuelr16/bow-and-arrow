@@ -3,8 +3,15 @@ import AVFoundation
 import QuartzCore
 import Observation
 
+/// What the player controls the bow with. Exactly one at a time.
+enum InputMode: String, CaseIterable, Identifiable {
+    case camera, phone, trackpad
+    var id: String { rawValue }
+    var name: String { rawValue.capitalized }
+}
+
 @Observable final class AppModel {
-    enum Phase: String { case welcome, denied, noCamera, range }
+    enum Phase: String { case welcome, denied, noCamera, phone, range }
     var phase = Phase.welcome
     var snapshot = TrackingSnapshot()
     var cameraRunning = false
@@ -12,14 +19,17 @@ import Observation
     var rangeReady = false
     var cameraExpanded = false
     var cameraHidden = false
-    /// Trackpad or mouse instead of the camera.
-    var usesPointer = false { didSet { MainActor.assumeIsolated { world?.view.fullSpeed = usesPointer } } }
+    /// Remembered for next time. On the start screen it is only a choice; nothing runs yet.
+    private(set) var input = InputMode.camera { didSet { UserDefaults.standard.set(input.rawValue, forKey: "input"); tellWorld() } }
+    /// The phone's connection, as the screens show it.
+    private(set) var phone = PhoneStatus()
+    struct PhoneStatus: Equatable { var address: String?, link: String?, code = "", connected = false, delay: Int?, problem: String? }
+    private(set) var phoneReading = PhoneReading()
     var pointer = CGPoint.zero
     var pointerPressed = false
     /// The numbers under the camera image. Refreshed twice a second so they can be read.
     var status = (hand: Float?.none, fps: 0.0, vision: 0.0, ready: false)
-    var shots = 0
-    var lastPower: Double?
+    var counter = ShotCounter()
     var lastScore: Int?
     var popped = false
     var board = Game.Board()
@@ -36,10 +46,18 @@ import Observation
     @ObservationIgnored let engine = TrackingEngine()
     @ObservationIgnored private(set) var camera: CameraSource!
     @ObservationIgnored private var activity: NSObjectProtocol?
+    @ObservationIgnored private var wantsCamera = false
     @ObservationIgnored private var enteredFullScreen = false
     @ObservationIgnored private var statusTime = 0.0
     @ObservationIgnored private var pointerArchery = PointerArchery()
-    @ObservationIgnored private var pointerTimer: Timer?
+    /// Reads the trackpad or the phone 60 times a second.
+    @ObservationIgnored private var controlTimer: Timer?
+    @ObservationIgnored private var phoneArchery = PhoneArchery()
+    @ObservationIgnored private var server: PhoneServer?
+    @ObservationIgnored private var serverStatus = PhoneServer.Status()
+    @ObservationIgnored private var phoneShownAt = 0.0
+    @ObservationIgnored private var awake: NSObjectProtocol?
+    @ObservationIgnored private var targets: [AimTarget] = []
     #if DEBUG
     @ObservationIgnored private(set) var still: StillImageSource?
     #endif
@@ -59,6 +77,7 @@ import Observation
         #if DEBUG
         let env = ProcessInfo.processInfo.environment
         if let path = env["BOW_TEST_IMAGE"] {
+            input = .camera
             still = StillImageSource(path: path, queue: engine.queue) { [engine] in engine.process($0, time: $1) }
             cameraRunning = still != nil
             phase = Phase(rawValue: env["BOW_SCREEN"] ?? "") ?? .range
@@ -67,31 +86,132 @@ import Observation
             return
         }
         if env["BOW_POINTER"] != nil {
-            posing = true; usePointer(); showsSettings = env["BOW_SETTINGS"] != nil; pointerPressed = env["BOW_DRAWN"] != nil
+            posing = true; start(.trackpad); showsSettings = env["BOW_SETTINGS"] != nil; pointerPressed = env["BOW_DRAWN"] != nil
             // The game is chosen once the range has been built.
             if let m = env["BOW_MODE"] { DispatchQueue.main.asyncAfter(deadline: .now() + 16) { [self] in play(m == "levels" ? .levels : .sixty, level: Int(env["BOW_LEVEL"] ?? "") ?? 0) } }
             return
         }
+        if env["BOW_PHONE"] != nil { start(.phone); return }
         if let screen = env["BOW_SCREEN"].flatMap(Phase.init) { phase = screen; return }
         #endif
-        if AVCaptureDevice.authorizationStatus(for: .video) == .authorized { startCamera() }
     }
 
-    func requestCamera() {
+    // MARK: Choosing the control
+
+    /// Marks a choice on the start screen.
+    func pick(_ mode: InputMode) { if phase == .welcome { input = mode } }
+    /// Ends whatever controls the bow now and starts `mode`.
+    func start(_ mode: InputMode) {
+        leave(); input = mode
+        switch mode {
+        case .camera: wantsCamera = true; requestCamera()
+        case .phone: connectPhone()
+        case .trackpad: pointerArchery = PointerArchery(); phase = .range; watchControls()
+        }
+    }
+    func backToStart() { leave(); phase = .welcome }
+    /// Stops the camera, the phone's server and the timer, and forgets what they said last.
+    private func leave() {
+        setExpanded(false)
+        controlTimer?.invalidate(); controlTimer = nil; pointerPressed = false
+        wantsCamera = false; camera?.stop(); cameraRunning = false; engine.clear()
+        stopPhone()
+        snapshot = TrackingSnapshot(); status = (nil, 0, 0, false)
+    }
+    private func tellWorld() { MainActor.assumeIsolated { if let world { tell(world) } } }
+    @MainActor private func tell(_ w: World) { w.view.fullSpeed = input != .camera; w.quickness = input == .phone ? 25 : 9 }
+
+    private func watchControls() {
+        let t = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in self?.readControls() }
+        RunLoop.main.add(t, forMode: .common); controlTimer = t
+    }
+    private func readControls() {
+        let now = CACurrentMediaTime()
+        switch input {
+        case .camera: return
+        case .trackpad: snapshot.archery = pointerArchery.update(time: now, aim: pointer, pressed: pointerPressed)
+        case .phone:
+            guard let server else { return }
+            let r = server.read()
+            snapshot.archery = phoneArchery.update(time: now, phone: r, targets: aimHelp ? targets : [], key: pointerPressed)
+            server.rest(!phoneArchery.drawing, offset: phoneArchery.offset)
+            phoneReading = r
+            let a = snapshot.archery
+            server.show(.init(aim: a.aim, power: Int(a.draw * 100), arrows: board.arrows ?? counter.shots, score: board.score, state: a.state.rawValue))
+            if now - phoneShownAt > 0.25 { phoneShownAt = now; showPhone() }
+        }
+        count(snapshot.archery)
+    }
+
+    // MARK: Phone
+
+    /// Starts the page for the phone. The game begins when the player taps Start there.
+    private func connectPhone() {
+        phase = .phone
+        guard let url = Bundle.main.url(forResource: "phone", withExtension: "html"), let page = try? Data(contentsOf: url) else { phone.problem = "The page for the phone is missing. Install Bow and Arrow again."; return }
+        #if DEBUG
+        let s = PhoneServer(page: page, loopbackOnly: ProcessInfo.processInfo.environment["BOW_PHONE"] == "local")
+        #else
+        let s = PhoneServer(page: page)
+        #endif
+        server = s; phoneArchery = PhoneArchery()
+        s.onChange = { [weak self] in self?.phoneChanged($0) }
+        s.start { try Certificate.identity() }
+        watchControls()
+        // Nobody touches the Mac while playing with the phone, so its screen would go dark.
+        awake = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated], reason: "Playing with the phone")
+    }
+    private func stopPhone() {
+        server?.stop(); server = nil; serverStatus = .init(); phone = PhoneStatus(); phoneReading = PhoneReading()
+        if let awake { ProcessInfo.processInfo.endActivity(awake) }; awake = nil
+    }
+    private func phoneChanged(_ s: PhoneServer.Status) {
+        guard server != nil else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["BOW_PHONE"] == "local", let port = s.port { NSLog("PHONE %d %@", Int(port), s.code) }
+        #endif
+        serverStatus = s; showPhone()
+        if s.connected, phase == .phone { phase = .range }
+        #if DEBUG
+        if s.connected, ProcessInfo.processInfo.environment["BOW_DRAWN"] != nil { pointerPressed = true }
+        #endif
+    }
+    /// The Mac may join another network while the code is on the screen, so this is asked again and again.
+    private func showPhone() {
+        var next = PhoneStatus(code: serverStatus.code, connected: serverStatus.connected, problem: serverStatus.problem)
+        if next.connected { next.delay = phoneReading.delay.map { Int(($0 * 1000).rounded()) } }
+        if let port = serverStatus.port {
+            if let network = LocalNetwork.all().first { next.address = "https://\(network.text):\(port)"; next.link = next.address! + "/#" + next.code }
+            else { next.problem = "This Mac is not on a network. Turn on Wi-Fi." }
+        }
+        #if DEBUG
+        // Pictures for the README show an example, never a real address or code.
+        if ProcessInfo.processInfo.environment["BOW_PHONE"] == "local" { next.address = "https://192.0.2.10:48453"; next.code = "1234"; next.link = "https://192.0.2.10:48453/#1234" }
+        #endif
+        if next != phone { phone = next }
+    }
+
+    // MARK: Camera
+
+    private func requestCamera() {
         #if DEBUG
         // Pictures for the README are taken in this mode. The camera must never appear in them.
         if ProcessInfo.processInfo.environment["BOW_POINTER"] != nil { return }
         #endif
         guard camera != nil else { return }     // The hand studio runs without a camera.
         AVCaptureDevice.requestAccess(for: .video) { ok in
-            DispatchQueue.main.async { if ok { self.startCamera() } else { self.phase = .denied } }
+            DispatchQueue.main.async {
+                // Another control may have been chosen while macOS was asking.
+                guard self.wantsCamera else { return }
+                if ok { self.startCamera() } else { self.phase = .denied }
+            }
         }
     }
     private func startCamera() {
         camera.start { [self] error in
             guard error == nil else { phase = .noCamera; return }
             cameraRunning = true
-            usesPointer = false; pointerTimer?.invalidate(); recenter(); phase = .range
+            recenter(); phase = .range
         }
     }
     func openCameraSettings() {
@@ -108,6 +228,7 @@ import Observation
     private func loadSettings() {
         loading = true; defer { loading = false }
         let d = UserDefaults.standard; d.register(defaults: ["sound": true, "aimHelp": true])
+        input = d.string(forKey: "input").flatMap(InputMode.init) ?? .camera
         soundOn = d.bool(forKey: "sound"); aimHelp = d.bool(forKey: "aimHelp"); swapped = d.bool(forKey: "swapped")
         if !d.bool(forKey: "knowsHow") { guide = Guide() }
     }
@@ -125,34 +246,38 @@ import Observation
     private func watchSpaceBar() {
         NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { [weak self] e in
             guard let self, e.keyCode == 49, phase == .range else { return e }
-            if !e.isARepeat { if usesPointer { pointerPressed = e.type == .keyDown } else { engine.set(key: e.type == .keyDown) } }
+            if !e.isARepeat { if input == .camera { engine.set(key: e.type == .keyDown) } else { pointerPressed = e.type == .keyDown } }
             return nil
         }
         // The key can't be seen while another app is in front. Start over instead of shooting.
-        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.recenter(); self?.engine.set(key: false) }
-    }
-    func usePointer() {
-        setExpanded(false); usesPointer = true; phase = .range
-        pointerTimer?.invalidate()
-        pointerTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+        NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            snapshot.archery = pointerArchery.update(time: CACurrentMediaTime(), aim: pointer, pressed: pointerPressed)
-            count(snapshot.archery)
+            switch input {
+            case .camera: recenter(); engine.set(key: false)
+            case .phone: phoneArchery = PhoneArchery(); pointerPressed = false
+            case .trackpad: break
+            }
         }
     }
-    /// Makes the place where the hand is now the middle of the aim.
-    func recenter() { engine.restart(swapped: swapped) }
+    /// Makes the place where the hand or the phone is now the middle of the aim.
+    func recenter() { if input == .phone { server?.recenter() } else { engine.restart(swapped: swapped) } }
     /// For left-handed players: the right hand holds the bow.
     var swapped = false { didSet { save(swapped, "swapped"); recenter() } }
 
     @ObservationIgnored @MainActor private(set) lazy var world: World? = {
         guard let w = try? World() else { return nil }
-        w.view.fullSpeed = usesPointer; w.soundOn = soundOn
+        tell(w); w.soundOn = soundOn
         w.input = { [weak self] in guard let self else { return (ArcheryOutput(state: .paused), .zero) }; return (snapshot.archery, snapshot.archery.aim) }
-        w.hands = { [weak self] in guard let self, !usesPointer else { return (nil, nil) }; return (snapshot.bowMotion, snapshot.stringMotion) }
+        w.hands = { [weak self] in 
+            switch self?.input {
+            case .camera?: return (self!.snapshot.bowMotion, self!.snapshot.stringMotion)
+            case .phone?: return (self!.phoneReading.bowMotion, nil)
+            default: return (nil, nil)
+            }
+        }
         w.onLand = { [weak self] in self?.lastScore = $0; self?.popped = false; self?.landedAt = CACurrentMediaTime() }
         w.onPop = { [weak self] in self?.popped = true; self?.landedAt = CACurrentMediaTime() }
-        w.onTargets = { [engine] in engine.set(targets: $0) }
+        w.onTargets = { [weak self] in self?.targets = $0; self?.engine.set(targets: $0) }
         w.onBoard = { [weak self] in self?.show($0) }
         return w
     }()
@@ -172,17 +297,18 @@ import Observation
     }
 
     private func receive(_ s: TrackingSnapshot) {
-        guard !usesPointer else { return }
+        // The last pictures may still be on their way after the camera was stopped.
+        guard input == .camera, cameraRunning else { return }
         snapshot = s
         if s.time - statusTime > 0.5 { statusTime = s.time; status = (s.handConfidence, s.cameraFPS, s.visionFPS, s.visionReady) }
         count(s.archery)
     }
     private func count(_ a: ArcheryOutput) {
         guard phase == .range else { return }
+        var a = a
+        let aim = a.aim, target = input == .trackpad ? nil : a.target
+        counter.count(&a) { p in MainActor.assumeIsolated { world?.shoot(power: p, aim: aim, target: target) ?? false } }
         follow(a)
-        guard let p = a.shotPower else { return }
-        shots += 1; lastPower = p
-        MainActor.assumeIsolated { world?.shoot(power: p, aim: a.aim, target: usesPointer ? nil : a.target) }
     }
 
     /// Expanding fills the whole screen; shrinking puts the window back as it was.

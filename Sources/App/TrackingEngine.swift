@@ -43,6 +43,8 @@ final class TrackingEngine {
     private var busy = 0.0
     #endif
     private var bodyReady = false, handsReady = false
+    /// Changes when everything is forgotten, so an answer about an older picture is thrown away.
+    private var session = 0
 
     /// Loads Vision's models on a blank frame at launch. Without a Neural Engine this takes around 10 to
     /// 15 seconds every launch, and Vision blocks all detection meanwhile, even on another device.
@@ -63,6 +65,15 @@ final class TrackingEngine {
     func set(targets: [AimTarget]) { queue.async { self.targets = targets } }
     func restart(swapped: Bool = false) { queue.async { self.bowSide = swapped ? .right : .left; self.interpreter = ArcheryInterpreter(); self.mimics = [:] } }
 
+    /// Forgets the player: nothing seen before may be shown or shoot after the camera was off.
+    func clear() {
+        queue.async { [self] in
+            session += 1; history = FrameHistory(); body = nil; hands = [:]; bodyMisses = 0; handMisses = [:]; fingers = [:]
+            bodyFilters = [:]; handFilters = [:]; palmOffset = [:]; frameTimes = []; handTimes = []; bodyAskedAt = 0; brightness = 128
+            interpreter = ArcheryInterpreter(); mimics = [:]; key = false
+        }
+    }
+
     /// Called on `queue` for every camera frame.
     func process(_ pixels: CVPixelBuffer, time: Double) {
         #if DEBUG
@@ -73,7 +84,7 @@ final class TrackingEngine {
         }
         #endif
         frameIndex += 1
-        let index = frameIndex, aspect = CGFloat(CVPixelBufferGetWidth(pixels)) / CGFloat(CVPixelBufferGetHeight(pixels))
+        let index = frameIndex, session = session, aspect = CGFloat(CVPixelBufferGetWidth(pixels)) / CGFloat(CVPixelBufferGetHeight(pixels))
         if let image = Self.luma(pixels) {
             if let last = history.latest {
                 body = body.map { OpticalFlow.advance($0, from: last, to: image) }
@@ -86,9 +97,9 @@ final class TrackingEngine {
         // The body steadies the aim and stands in for a lost hand. It runs less often and leaves the time to the hands.
         if time - bodyAskedAt > 0.3 {
             bodyAskedAt = time
-            bodyDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(bodies: $0, index: index, time: time, aspect: aspect) }
+            bodyDetector.submit(pixels, replyOn: queue) { [weak self] in if self?.session == session { self?.received(bodies: $0, index: index, time: time, aspect: aspect) } }
         }
-        handDetector.submit(pixels, replyOn: queue) { [weak self] in self?.received(hands: $0, index: index, time: time, aspect: aspect) }
+        handDetector.submit(pixels, replyOn: queue) { [weak self] in if self?.session == session { self?.received(hands: $0, index: index, time: time, aspect: aspect) } }
         if time - lastBodyTime > 1.2 { body = nil }
         if time - lastHandTime > 1.2 { hands = [:] }
         publish(time: time, aspect: aspect)

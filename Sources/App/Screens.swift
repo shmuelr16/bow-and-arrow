@@ -33,7 +33,7 @@ import SwiftUI
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
-    private var showsCamera: Bool { model.phase == .range && !model.usesPointer }
+    private var showsCamera: Bool { model.phase == .range && model.input == .camera }
 
     var body: some View {
         ZStack {
@@ -44,10 +44,14 @@ struct RootView: View {
             case .welcome: WelcomeView()
             case .denied: MessageView(icon: "video.slash", title: "The camera is turned off",
                 text: "Bow and Arrow needs the camera to follow your hands. Turn it on in System Settings, under Privacy & Security, Camera. Then open the game again.",
-                button: "Open System Settings", action: model.openCameraSettings)
+                button: "Open System Settings", action: model.openCameraSettings, other: model.backToStart)
             case .noCamera: MessageView(icon: "web.camera", title: "No camera found",
-                text: "Connect a camera, or close any other app that is using it, and try again.", button: "Try again", action: model.requestCamera)
+                text: "Connect a camera, or close any other app that is using it, and try again.", button: "Try again", action: { model.start(.camera) }, other: model.backToStart)
+            case .phone: ConnectPhone()
             case .range: RangeView()
+            }
+            if model.phase == .range, model.input == .phone {
+                PhoneWindow().padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
             if showsCamera {
                 if model.cameraHidden {
@@ -86,22 +90,45 @@ struct WelcomeView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("Bow and Arrow").font(.system(size: 46, weight: .bold, design: .serif)).lineLimit(1).minimumScaleFactor(0.7)
-            Text("Your hands are the controller. The left one aims. Close the right one to draw, and open it to shoot.").font(.title3).fixedSize(horizontal: false, vertical: true)
-            Button(action: model.requestCamera) {
-                Label("Play with your hands", systemImage: "hand.raised.fill").font(.title3.bold()).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14).background(Color.ember, in: .capsule)
+            VStack(spacing: 8) {
+                row(.camera, "hand.raised.fill", "Your two hands, in front of the camera")
+                row(.phone, "iphone", "Your phone is the bow. Point it at the screen")
+                row(.trackpad, "cursorarrow", "Point, hold to draw, let go to shoot")
+            }
+            Button { model.start(model.input) } label: {
+                Text("Play").font(.title3.bold()).foregroundStyle(.black).frame(maxWidth: .infinity).padding(.vertical, 14).background(Color.ember, in: .capsule)
             }.buttonStyle(.plain).keyboardShortcut(.defaultAction)
-            Text("macOS may ask to use the camera. The image stays on this Mac and is never saved or sent.").font(.callout).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
-            Button("No camera? Use the trackpad or mouse") { model.usePointer() }.buttonStyle(.plain).font(.callout).underline().foregroundStyle(.white.opacity(0.85))
+            Text(note).font(.callout).foregroundStyle(.white.opacity(0.85)).fixedSize(horizontal: false, vertical: true).frame(height: 54, alignment: .top)
         }
         .padding(32).frame(width: 400, alignment: .leading).background(.black.opacity(0.6), in: .rect(cornerRadius: 22))
         // To the side, so the bow and the target stay in view.
         .padding(.leading, 44).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
+    private var note: String {
+        switch model.input {
+        case .camera: "macOS may ask to use the camera. The image stays on this Mac and is never saved or sent."
+        case .phone: "For an Android phone with Chrome, on the same Wi-Fi. Nothing is installed on it."
+        case .trackpad: "A mouse works too. The camera stays off."
+        }
+    }
+    private func row(_ mode: InputMode, _ icon: String, _ text: String) -> some View {
+        let on = model.input == mode
+        return Button { model.pick(mode) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.system(size: 20)).frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) { Text(mode.name).font(.headline); Text(text).font(.callout).foregroundStyle(.white.opacity(0.85)) }
+                Spacer(minLength: 0)
+                Image(systemName: on ? "checkmark.circle.fill" : "circle").foregroundStyle(on ? Color.ember : .white.opacity(0.5))
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10).background(.white.opacity(on ? 0.16 : 0.05), in: .rect(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).stroke(on ? Color.ember : .clear, lineWidth: 2) }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+    }
 }
 struct MessageView: View {
-    let icon: String, title: String, text: String, button: String, action: () -> Void
+    let icon: String, title: String, text: String, button: String, action: () -> Void, other: () -> Void
     var body: some View {
-        Panel { Image(systemName: icon).font(.system(size: 44)); Text(title).font(.title.bold()); Text(text); BigButton(title: button, action: action) }
+        Panel { Image(systemName: icon).font(.system(size: 44)); Text(title).font(.title.bold()); Text(text); BigButton(title: button, action: action); Button("Choose another control", action: other).buttonStyle(.link) }
     }
 }
 /// The range, with the sight and the readings on top.
@@ -113,7 +140,11 @@ struct RangeView: View {
     private var pulling: String { model.swapped ? "left" : "right" }
     private func hint(_ a: ArcheryOutput) -> String {
         if a.state != .drawing, CACurrentMediaTime() - model.landedAt < 1.6, let s = model.popped ? 0 : model.lastScore { if model.popped { return "Pop! 5 points" }; return s == 10 ? "Bullseye! 10 points" : s > 0 ? "\(s) points" : "Missed" }
-        if model.usesPointer { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
+        if model.input == .phone {
+            if model.phoneReading.flat { return "Hold the phone upright" }
+            switch a.state { case .searching, .paused: return "Waiting for the phone"; case .aiming: return a.locked ? "On target. Hold the space bar to draw" : "Point the phone at a target"; case .drawing: return "Let go to shoot"; case .released: return "Shot!" }
+        }
+        if model.input == .trackpad { return a.state == .drawing ? "Let go to shoot" : "Point at the target and hold to draw" }
         switch a.state {
         case .searching, .paused: return "Raise your hands"
         case .aiming: return !a.ready ? "Open your \(pulling) hand" : !a.locked && model.aimHelp ? "Hold up your hand to aim" : a.oneHanded ? "On target. Make a fist to draw" : "On target. Make a \(pulling) fist to draw"
@@ -134,7 +165,7 @@ struct RangeView: View {
             Color.clear.contentShape(Rectangle())
                 .onContinuousHover { if case .active(let p) = $0 { point(p, geo.size) } }
                 .gesture(DragGesture(minimumDistance: 0).onChanged { point($0.location, geo.size); model.pointerPressed = true }.onEnded { _ in model.pointerPressed = false })
-                .allowsHitTesting(model.usesPointer && !model.posing)
+                .allowsHitTesting(model.input == .trackpad && !model.posing)
         }.ignoresSafeArea()     // The same area as the 3D picture, so the ring sits exactly on the aim.
         Group {
             if let guide = model.guide { GuideView(step: guide.step) } else {
@@ -146,7 +177,7 @@ struct RangeView: View {
             Text("Power \(Int(a.draw * 100))%").font(.title3.monospacedDigit())
             if model.snapshot.tooDark { Label("It's dark. More light helps the camera a lot.", systemImage: "lightbulb").foregroundStyle(Color.ember) }
             HStack {
-                if !model.usesPointer { Button("Recenter aim") { model.recenter() } }
+                if model.input != .trackpad { Button("Recenter aim") { model.recenter() } }
                 Button { model.showsSettings.toggle() } label: { Label("Settings", systemImage: model.showsSettings ? "chevron.up" : "gearshape") }
             }.padding(.top, 6)
             if model.showsSettings { SettingsView() }
@@ -154,7 +185,7 @@ struct RangeView: View {
         .padding(18).background(.black.opacity(0.45), in: .rect(cornerRadius: 16)).padding(28).padding(.top, 12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         ScoreBoard()
-        if model.board.outcome != nil { ResultView() } else if a.state == .paused || a.state == .searching {
+        if model.board.outcome != nil { ResultView() } else if model.input == .phone { if a.state == .paused || a.state == .searching { PhoneLost() } } else if a.state == .paused || a.state == .searching {
             Panel {
                 Text(!model.snapshot.visionReady ? "Preparing detection" : a.state == .paused ? "Paused" : "Looking for your hands").font(.title.bold())
                 Text(!model.snapshot.visionReady ? "On Intel Macs this takes about 15 seconds each time the game opens." : "Raise your hands so the camera can see them. You can stay seated.")
@@ -170,13 +201,11 @@ struct SettingsView: View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 9) {
             Toggle(isOn: $model.soundOn) { name("Sound") }
-            if !model.usesPointer {
-                Toggle(isOn: $model.aimHelp) { name("Aim help") }
-                Toggle(isOn: $model.swapped) { name("Swap hands") }
-            }
-            Button(model.usesPointer ? "Use the camera" : "Use the trackpad") { if model.usesPointer { model.requestCamera() } else { model.usePointer() } }
+            if model.input != .trackpad { Toggle(isOn: $model.aimHelp) { name("Aim help") } }
+            if model.input == .camera { Toggle(isOn: $model.swapped) { name("Swap hands") } }
+            Picker("Control", selection: Binding(get: { model.input }, set: { if $0 != model.input { model.start($0) } })) { ForEach(InputMode.allCases) { Text($0.name).tag($0) } }.pickerStyle(.segmented).labelsHidden()
             Button("Show me how to play") { model.startGuide() }
-        }.toggleStyle(.switch).frame(width: 200, alignment: .leading).padding(.top, 8)
+        }.toggleStyle(.switch).frame(width: 230, alignment: .leading).padding(.top, 8)
     }
 }
 
@@ -185,7 +214,8 @@ struct GuideView: View {
     @Environment(AppModel.self) private var model
     let step: Guide.Step
     private var steps: [(icon: String, text: String)] {
-        if model.usesPointer { return [("cursorarrow", "Point at a target"), ("hand.point.down", "Press and hold"), ("arrow.up.right", "Let go")] }
+        if model.input == .phone { return [("iphone", "Point the phone at a target"), ("space", "Hold the space bar"), ("arrow.up.right", "Let go")] }
+        if model.input == .trackpad { return [("cursorarrow", "Point at a target"), ("hand.point.down", "Press and hold"), ("arrow.up.right", "Let go")] }
         return [("hand.raised", "Raise two open hands"), ("arrow.down.right.and.arrow.up.left", "Close your \(model.swapped ? "left" : "right") hand to a fist"), ("hand.raised.fingers.spread", "Open it to shoot")]
     }
     var body: some View {
@@ -194,7 +224,7 @@ struct GuideView: View {
                 let now = steps[step.rawValue]
                 Image(systemName: now.icon).font(.system(size: 34)).frame(height: 40).foregroundStyle(Color.ember)
                 Text(now.text).font(.title2.bold()).multilineTextAlignment(.center).frame(width: 250)
-                if step == .draw { Text("Or hold the space bar").foregroundStyle(.white.opacity(0.75)) }
+                if step == .draw, model.input != .phone { Text("Or hold the space bar").foregroundStyle(.white.opacity(0.75)) }
                 HStack(spacing: 8) { ForEach(0..<3, id: \.self) { i in Capsule().fill(i < step.rawValue ? Color.green : i == step.rawValue ? Color.ember : .white.opacity(0.3)).frame(width: 34, height: 5) } }
                     .accessibilityElement().accessibilityLabel("Step \(step.rawValue + 1) of 3")
                 Button("Skip") { model.endGuide() }.buttonStyle(.plain).foregroundStyle(.white.opacity(0.75))

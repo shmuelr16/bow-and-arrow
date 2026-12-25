@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0c0f12">
+<link rel="icon" href="data:,">
+<title>Bow and Arrow</title>
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none;touch-action:none;user-select:none;-webkit-user-select:none}
+body{background:#0c0f12;color:#fff;font-family:system-ui,sans-serif;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+section{display:none;height:100%;padding:20px;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
+body[data-view=start] #start,body[data-view=play] #play{display:flex}
+h1{font-size:32px;font-weight:900}
+p{font-size:16px;line-height:1.4;color:#b9c7c3;max-width:34em}
+#why{color:#ffb27a;font-weight:600}
+#why:empty{display:none}
+button{font:inherit;font-weight:800;border:0;border-radius:18px;color:#0c0f12;background:#ff9e4d;touch-action:manipulation}
+button:active{filter:brightness(.8)}
+#go{font-size:24px;padding:18px 64px}
+input{font:inherit;font-size:30px;font-weight:800;letter-spacing:.35em;text-indent:.35em;width:6.2em;text-align:center;padding:8px;border-radius:14px;border:2px solid #35524a;background:#13231f;color:#fff}
+input:focus-visible,button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#play{justify-content:space-between}
+.top{display:flex;width:100%;justify-content:space-between;align-items:center;font-weight:700;font-variant-numeric:tabular-nums;color:#b9c7c3}
+.numbers{display:flex;width:100%;justify-content:space-around}
+.numbers b{display:block;font-size:40px;line-height:1.1;font-weight:900;color:#fff;font-variant-numeric:tabular-nums}
+.numbers span{color:#b9c7c3;font-weight:600}
+#state::before{content:"";display:inline-block;width:10px;height:10px;border-radius:5px;background:#4be37e;margin-right:8px}
+#field{position:relative;flex:1;width:100%;max-height:44vh;border-radius:24px;background:#13181d;overflow:hidden}
+#field::before,#field::after{content:"";position:absolute;background:#2a333b}
+#field::before{left:50%;top:0;bottom:0;width:1px}
+#field::after{top:50%;left:0;right:0;height:1px}
+#dot{position:absolute;z-index:1;left:50%;top:50%;width:26px;height:26px;margin:-13px;border-radius:13px;border:4px solid #ff9e4d;will-change:transform}
+#center{font-size:24px;width:100%;padding:26px;background:#dfe9e6}
+</style>
+</head>
+<body data-view="start">
+<section id="start">
+  <h1>Bow and Arrow</h1>
+  <p id="why" role="status"></p>
+  <p id="how">Hold the phone upright and point its back at the middle of the Mac's screen. Then tap Start.</p>
+  <input id="code" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="0000" aria-label="The 4 digit code on your Mac">
+  <button id="go">Start</button>
+</section>
+<section id="play">
+  <div class="top"><span id="state">Connected</span><span id="delay">– ms</span></div>
+  <div class="numbers"><div><b id="score">0</b><span>points</span></div><div><b id="power">0%</b><span>power</span></div><div><b id="arrows">0</b><span>arrows</span></div></div>
+  <div id="field"><div id="dot"></div></div>
+  <p>Point the phone to aim. For now, the space bar on the Mac draws and shoots.</p>
+  <button id="center">Center</button>
+</section>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const code = $('code'), words = { aiming: 'Aiming', drawing: 'Drawing', released: 'Shot!', paused: 'Paused' }
+let socket, tilt, number = 0, trip, timer, awake
+const fromLink = location.hash.slice(1)
+if (/^\d{4}$/.test(fromLink)) { code.value = fromLink; code.hidden = true; code.style.display = 'none' }
+
+addEventListener('deviceorientation', e => { if (e.alpha !== null && e.beta !== null && e.gamma !== null) tilt = { a: e.alpha, b: e.beta, g: e.gamma } })
+
+function back(why) {
+  clearInterval(timer)
+  if (socket) { socket.onclose = socket.onmessage = null; socket.close(); socket = null }
+  document.body.dataset.view = 'start'
+  $('why').textContent = why; $('go').disabled = false; $('go').textContent = 'Start'
+  if (awake) { awake.release().catch(() => {}); awake = null }
+}
+function askCode(why) { code.value = ''; code.hidden = false; code.style.display = ''; back(why) }
+
+async function start() {
+  if (!/^\d{4}$/.test(code.value)) { askCode('Type the 4 digits you see on your Mac.'); return }
+  $('go').disabled = true; $('go').textContent = 'Connecting…'; $('why').textContent = ''
+  // Where the phone points at this moment is the middle, not where it points once the connection is ready.
+  let middle = tilt
+  // The browser may refuse any of these. The game works without them.
+  document.documentElement.requestFullscreen?.({ navigationUI: 'hide' }).then(() => screen.orientation.lock('portrait')).catch(() => {})
+  navigator.wakeLock?.request('screen').then(l => { awake = l }).catch(() => {})
+  for (let i = 0; i < 20 && !tilt; i++) await new Promise(r => setTimeout(r, 100))
+  if (!tilt) { back(isSecureContext ? 'Chrome gives no motion. Tap the sign left of the address, open Permissions or Site settings, and allow Motion sensors. Then reload this page.' : 'Motion needs the https address.'); return }
+  middle = middle || tilt
+
+  let joined = false
+  const s = socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws')
+  const late = setTimeout(() => { if (!joined) back('No answer from the Mac. Is Bow and Arrow still showing the code?') }, 6000)
+  s.onopen = () => s.send(JSON.stringify({ code: code.value, ...middle }))
+  s.onclose = () => { clearTimeout(late); back(joined ? 'The connection was lost. Tap Start to go on.' : 'Can’t connect. Is Bow and Arrow still showing the code?') }
+  s.onmessage = e => {
+    const m = JSON.parse(e.data)
+    if (m.no) { clearTimeout(late); m.no === 'busy' ? back('Another phone is already playing.') : askCode('That code is not right. Type the 4 digits you see on your Mac.'); return }
+    if (m.ok) { joined = true; clearTimeout(late); number = 0; trip = undefined; document.body.dataset.view = 'play'; timer = setInterval(send, 16); return }
+    trip = performance.now() - m.t
+    show(m)
+  }
+}
+// Always the newest position. While the network is stuck, nothing piles up.
+function send() {
+  if (!socket || socket.readyState !== 1 || socket.bufferedAmount > 0) return
+  const m = { n: number++, t: performance.now(), ...tilt }
+  if (trip !== undefined) { m.r = trip; trip = undefined }
+  socket.send(JSON.stringify(m))
+}
+let smooth
+function show(m) {
+  smooth = smooth === undefined ? trip : smooth + (trip - smooth) * 0.1
+  const f = $('field')
+  $('dot').style.transform = `translate(${m.x * f.clientWidth * 0.45}px,${m.y * f.clientHeight * 0.45}px)`
+  $('score').textContent = m.c; $('power').textContent = m.p + '%'; $('arrows').textContent = m.n
+  $('state').textContent = words[m.s] || 'Connected'
+  $('delay').textContent = Math.round(smooth / 2) + ' ms'
+}
+$('go').onclick = start
+code.onkeydown = e => { if (e.key === 'Enter') { code.blur(); start() } }
+$('center').onclick = () => { if (socket && socket.readyState === 1) socket.send('{"center":1}'); navigator.vibrate?.(20) }
+// A call or another app: say goodbye at once, so the game pauses.
+document.addEventListener('visibilitychange', () => { if (document.hidden && socket) back('You left the page. Tap Start to go on.') })
+</script>
+</body>
+</html>

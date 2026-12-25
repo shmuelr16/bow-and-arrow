@@ -11,6 +11,8 @@ import simd
     var input: () -> (state: ArcheryOutput, aim: CGPoint) = { (ArcheryOutput(state: .aiming), .zero) }
     /// What the player's own hands are doing. Nil while unseen, or with the trackpad.
     var hands: () -> (bow: HandMotion?, string: HandMotion?) = { (nil, nil) }
+    /// How closely the bow follows the aim. A phone is steady enough for much more than a hand on camera.
+    var quickness: Float = 9
     var onLand: (Int) -> Void = { _ in }, onPop: () -> Void = {}
     var soundOn = true { didSet { sounds?.on = soundOn } }
     /// Where the targets are now, for the aim to settle on.
@@ -84,8 +86,9 @@ import simd
         return game.marks.filter { let c = $0.place(at: game.time) - Self.eye; return length(cross(d, c)) < $0.radius * 1.3 }.min { $0.home.z > $1.home.z }
     }
 
-    func shoot(power: Double, aim: CGPoint, target: Int? = nil) {
-        guard ready, game.canShoot, followed == nil, let arrow = try? ArrowModel.make() else { return }
+    /// Returns false when no arrow left the bow: the range is still being built, none is left, or the camera is flying along.
+    func shoot(power: Double, aim: CGPoint, target: Int? = nil) -> Bool {
+        guard ready, game.canShoot, followed == nil, let arrow = try? ArrowModel.make() else { return false }
         self.aim = aim; turn(); shotDraw = max(draw, Float(power)); sinceShot = 0
         let from = nocked.transformMatrix(relativeTo: nil).columns.3, look = Sight.turn(aim).act(V3(0, 0, -1)), mark = meant(aim, target)
         var point = Self.eye + look * ((mark?.home.z ?? -Flight.targetDistance) / look.z)
@@ -100,6 +103,7 @@ import simd
         root.addChild(arrow); flying.append((arrow, flight)); game.shoot(); sounds?.release(Float(power))
         // Now and then the camera flies along to a bullseye.
         if game.mode != .sixty, time - lastFollow > 20, case .target(_, 10)? = flight.foretold(marks: game.marks, time: game.time) { followed = arrow; lastFollow = time; watchUntil = .infinity }
+        return true
     }
 
     #if DEBUG
@@ -130,7 +134,7 @@ import simd
         #endif
         if real > 0 { framesPerSecond += 0.05 * (1 / Double(real) - framesPerSecond) }
         let (state, goal) = input()
-        let k = CGFloat(1 - exp(-dt * 9)); aim.x += (goal.x - aim.x) * k; aim.y += (goal.y - aim.y) * k; turn()
+        let k = CGFloat(1 - exp(-dt * quickness)); aim.x += (goal.x - aim.x) * k; aim.y += (goal.y - aim.y) * k; turn()
         let drawing = state.state == .drawing, clock = game.time
         if drawing { game.begin() }
         forest.update(dt)

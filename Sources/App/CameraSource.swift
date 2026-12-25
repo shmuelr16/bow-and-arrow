@@ -9,17 +9,18 @@ final class CameraSource: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     private let setup = DispatchQueue(label: "camera.setup")
     private let onFrame: (CVPixelBuffer, Double) -> Void
     private var configured = false
+    private lazy var power = LatestSwitch(queue: setup) { [unowned self] on in
+        guard on else { if session.isRunning { session.stopRunning() }; return }
+        if !configured { try configure(); configured = true }
+        if !session.isRunning { session.startRunning() }
+    }
 
     init(queue: DispatchQueue, onFrame: @escaping (CVPixelBuffer, Double) -> Void) { self.queue = queue; self.onFrame = onFrame }
 
-    func start(completion: @escaping (Error?) -> Void) {
-        setup.async { [self] in
-            do { if !configured { try configure(); configured = true }
-                if !session.isRunning { session.startRunning() }
-                DispatchQueue.main.async { completion(nil) }
-            } catch { DispatchQueue.main.async { completion(error) } }
-        }
-    }
+    /// `completion` stays silent if the camera has been stopped again meanwhile.
+    func start(completion: @escaping (Error?) -> Void) { power.set(true, done: completion) }
+    /// Turns the camera off, and its light with it.
+    func stop() { power.set(false) }
 
     private func configure() throws {
         guard let device = AVCaptureDevice.default(for: .video) else { throw Failure.noCamera }
